@@ -1893,10 +1893,12 @@ every refusal names first.
 **The one place the override does not reach.** A local card of the engineer's shelf is a
 model-written card of a NoDerivatives work, and none is ever written inside this repository's own
 tree, whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
-(`fetch_tech_shelf.card_path` and `write_card`, after the shared check). The override is the
-reader's consent about their own text in a work tree of their own; the licence boundary is the
-repository, and that consent cannot be given for the work's licensor in the project's public
-repository. In any other work tree the override lets a local card through like every other sink.
+(`fetch_tech_shelf.refuse_in_this_repository`, run before the shared check in `local_cards_dir`,
+`card_path` and `write_card`, so a reader there is told this rule, not to set an override that would
+not help). The override is the reader's consent about their own text in a work tree of their own;
+the licence boundary is the repository, and that consent cannot be given for the work's licensor in
+the project's public repository. In any other work tree the override lets a local card through like
+every other sink.
 
 **Read commands are refused too.** `ayl ask`, `ayl doctor` and `ayl books` only read the index, and
 the preflight reports an index inside a work tree as a problem for them (status 1), as it did for a

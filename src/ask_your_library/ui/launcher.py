@@ -177,13 +177,15 @@ def legacy_chat_db_notice(old: Path) -> str:
     """The one line the web chat prints at its start when `legacy_chat_db` is
     what it reads — which, the checkout being a git work tree, is only with
     `AYL_ALLOW_WORK_TREE=1` (`refuse_work_tree`) or from a source tree with no
-    `.git`. The way to keep it where it is follows: the override inside a work
-    tree, `AYL_CHAINLIT_DIR` outside one (the variable naming a folder inside a
-    work tree is refused too). Shell-quoted, like the index's notice: it is
-    copied into a terminal."""
+    `.git`. The way to keep it where it is names the folder with
+    `AYL_CHAINLIT_DIR`, so it outlives the old-place rule this same line says
+    is going away, and inside a work tree adds the override, since that
+    variable naming a folder there is refused too. Shell-quoted, like the
+    index's notice: it is copied into a terminal."""
     new = app_root() / ".chainlit"
-    keep = (f"{home.ALLOW_WORK_TREE}=1" if home.git_work_tree_of(old) is not None
-            else f"AYL_CHAINLIT_DIR={shlex.quote(str(old.parent))}")
+    keep = f"AYL_CHAINLIT_DIR={shlex.quote(str(old.parent.absolute()))}"
+    if home.git_work_tree_of(old) is not None:
+        keep += f" {home.ALLOW_WORK_TREE}=1"
     return (f"note: the web chat's history is read from {old}, the old default. The default "
             f"is now {new}; the old place is read until {config.LEGACY_DB_SUNSET}, when it "
             f"becomes an error. Nothing is moved for you: with the web chat stopped, move "

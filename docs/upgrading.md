@@ -82,7 +82,10 @@ Not released yet: this section collects what 0.6.0 changes for an existing insta
    **Keep it where it is, on purpose**: `AYL_ALLOW_WORK_TREE=1`, exported or in a `.env` or
    `$AYL_HOME/config.env` — exactly `1`; any other value is unset. Every command then says once on
    stderr, per kind of file, that it is writing inside a work tree, and nothing but you stops a
-   `git add` from committing your books' text.
+   `git add` from committing your books' text. An index at the old `data/lancedb`, or a checkout's
+   old `.chainlit/chat.db`, is found there only by a rule that is going away (#202): name its folder
+   as well, `LIBRARY_DB_PATH` or `AYL_CHAINLIT_DIR` set to the absolute path, as the notice each
+   prints says, and it stays where it is after that.
 
 ## From 0.5.1 to 0.5.2
 
@@ -275,13 +278,17 @@ The index a command opens, when no `--db` names one, is decided by three rules i
 
    (one line on the terminal, wrapped here; a path in a command is shell-quoted when it holds a
    space or anything a shell would expand), and never when a command is only asked for its help or
-   its version. From 0.6.0 an index there inside a git work tree — which a checkout is — is refused
-   instead, with the same move in the refusal and `AYL_ALLOW_WORK_TREE=1` in front of its backup;
-   outside one, or with that override, the notice above is what is printed. **This rule is kept for
-   one minor release: from 0.6.0 an index found there is an error naming the same two commands.**
-   The chat database has a rule of its own with the same sunset: when `AYL_CHAINLIT_DIR` is unset
-   and the checkout the package runs from — not the working directory — has any `chat.db` file in
-   its `.chainlit/`, the web chat reads that file where it is and says so once when it starts.
+   its version. That is the 0.5.x line. From 0.6.0 an index there inside a git work tree — which a
+   checkout is — is refused instead, with the same move in the refusal and `AYL_ALLOW_WORK_TREE=1`
+   in front of its backup. Outside one, or with that override, the notice is still printed, and its
+   way to keep the index names the folder with `LIBRARY_DB_PATH` (inside a work tree followed by
+   `AYL_ALLOW_WORK_TREE=1`), which keeps working once this rule is gone. **This rule is on its way
+   out: until clause 2 is removed (#202) an index found there is read or refused as described here,
+   and after that it is an error naming the same two commands.** The chat database has a rule of its
+   own with the same sunset: when `AYL_CHAINLIT_DIR` is unset and the checkout the package runs from
+   — not the working directory — has any `chat.db` file in its `.chainlit/`, the web chat reads that
+   file where it is and says so once when it starts; its way to keep it names the folder with
+   `AYL_CHAINLIT_DIR` in the same way.
 3. **Otherwise** — `$AYL_HOME/index`, created by the first write.
 
 `$AYL_HOME/index` is refused when `AYL_HOME` resolves inside a git work tree — the index holds the

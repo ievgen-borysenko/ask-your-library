@@ -254,13 +254,15 @@ def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
     """The one line a clause-2 process prints: the new default, the path being
     read, and the move, as commands (`legacy_db_move`). Printed only when the
     index may be read at all — outside any git work tree, or inside one with
-    `AYL_ALLOW_WORK_TREE=1` — so the way to keep it where it is is the
-    variable that names it in the first case and the override in the second
-    (a `LIBRARY_DB_PATH` naming a folder inside a work tree is refused too)."""
+    `AYL_ALLOW_WORK_TREE=1`. The way to keep it where it is names the folder
+    with `LIBRARY_DB_PATH` (absolute, shell-quoted), so it outlives clause 2,
+    which this same line says is going away; inside a work tree the override
+    goes with it, since a `LIBRARY_DB_PATH` there is refused too."""
     from .home import ALLOW_WORK_TREE, git_work_tree_of      # home imports this module
     base = Path(AYL_HOME if home is None else home).expanduser().resolve()
-    keep = (f"{ALLOW_WORK_TREE}=1" if git_work_tree_of(choice.path) is not None
-            else f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))}")
+    keep = f"LIBRARY_DB_PATH={shlex.quote(str(Path(choice.path).absolute()))}"
+    if git_work_tree_of(choice.path) is not None:
+        keep += f" {ALLOW_WORK_TREE}=1"
     return (f"note: reading the index at {choice.path}, the old default. The default is now "
             f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
             f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. "

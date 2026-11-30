@@ -29,6 +29,7 @@ from ask_your_library.ui import launcher
 from conftest import run_fresh
 from test_add_folder import PARA, fake_embedder, write  # noqa: F401
 from test_backup import built, chat_db, chat_rows  # noqa: F401
+from test_ayl_init import init as run_init, machine  # noqa: F401
 
 OVERRIDE = "AYL_ALLOW_WORK_TREE"
 NOTE = f"note: {OVERRIDE}=1, so "
@@ -356,10 +357,15 @@ def test_index_clause_2_passes_with_the_override_and_still_says_the_notice(
     err = capsys.readouterr().err
     assert err.count(NOTE) == 1
     assert "note: reading the index at" in err
-    # inside a work tree, keeping it where it is is the override, not the
-    # variable — a LIBRARY_DB_PATH naming it would be refused just the same
-    assert f"or set {OVERRIDE}=1 to keep the index where it is" in err
-    assert "LIBRARY_DB_PATH=" not in err
+    # keeping it where it is names it, so it outlives clause 2's sunset, and
+    # inside a work tree adds the override — a LIBRARY_DB_PATH naming a folder
+    # there is refused just the same
+    keep = f"LIBRARY_DB_PATH={shlex.quote(str(repo / 'data' / 'lancedb'))} {OVERRIDE}=1"
+    assert f"or set {keep} to keep the index where it is" in err
+    # and that line works: clause 1, the same folder, let through by the override
+    kept = config.resolve_db_path(str(repo / "data" / "lancedb"))
+    assert kept.clause == 1
+    assert config.refuse_index_in_work_tree(kept.path, kept) == repo / "data" / "lancedb"
 
 
 def test_index_clause_2_outside_a_work_tree_is_read_with_the_notice_as_before(
@@ -603,8 +609,8 @@ def test_chat_db_left_in_a_checkout_passes_with_the_override_and_says_how_to_kee
     launcher.refuse_work_tree()
     assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
     notice = launcher.legacy_chat_db_notice(checkout / ".chainlit" / "chat.db")
-    assert f"or set {OVERRIDE}=1 to keep it where it is" in notice
-    assert "AYL_CHAINLIT_DIR=" not in notice
+    keep = f"AYL_CHAINLIT_DIR={shlex.quote(str(checkout / '.chainlit'))} {OVERRIDE}=1"
+    assert f"or set {keep} to keep it where it is" in notice
 
 
 def test_chat_db_passes_with_the_override(tmp_path, monkeypatch, capsys, allow):
@@ -697,6 +703,36 @@ def test_config_env_of_ayl_init_inside_a_work_tree_passes_with_the_override(
     assert (repo / "ayl" / "config.env").is_file()
 
 
+def test_ayl_init_with_ayl_home_inside_a_work_tree_runs_end_to_end_with_the_override(
+        machine, capsys, monkeypatch):
+    """The override halves of config.env, the default index (step 5) and the
+    demo library, through one whole `ayl init --demo` run, the way
+    tests/test_ayl_init.py runs it: the model pulls, the demo build and the
+    closing check are that file's stand-ins, so nothing reaches the network or
+    a model. Without the override the same run is refused and writes nothing
+    under AYL_HOME."""
+    repo = work_tree(machine.tmp / "notes")
+    ayl_home = repo / "ayl"
+    machine.home = ayl_home                 # where the demo build stand-in expects its cache
+    monkeypatch.setattr(config, "AYL_HOME", ayl_home)
+    monkeypatch.setattr(config, "HOME_CONFIG", ayl_home / "config.env")
+    use_choice(monkeypatch, config.DbPathChoice(ayl_home / "index", 3,
+                                                "the default under AYL_HOME"))
+    machine.check_status = 0
+    assert run_init("--demo") != 0
+    assert "would land in a checkout" in capsys.readouterr().err
+    assert not ayl_home.exists()
+    assert machine.builds == []
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert run_init("--demo") == 0
+    err = capsys.readouterr().err
+    assert "would land in a checkout" not in err
+    assert (ayl_home / "config.env").is_file()
+    assert machine.builds == [(ayl_home / "demo" / "index", "ollama", False)]
+    for what in ("the index at", "the demo library at", "files that may never be shared at"):
+        assert err.count(NOTE + what) == 1, what
+
+
 def test_local_cards_inside_a_work_tree_are_refused_and_pass_with_the_override(
         tmp_path, monkeypatch, capsys):
     """The engineer's shelf's local cards (`scripts/fetch_tech_shelf.py`) go
@@ -719,22 +755,25 @@ def test_local_cards_inside_a_work_tree_are_refused_and_pass_with_the_override(
     assert capsys.readouterr().err.count(NOTE + "the local cards at") == 1
 
 
+@pytest.mark.parametrize("override", ["", "1"], ids=["without the override", "with it"])
 def test_a_local_card_inside_this_repository_is_refused_whatever_the_override_says(
-        monkeypatch):
+        monkeypatch, override):
     """The licence boundary is the repository: no model-written card of a
     NoDerivatives work is ever written inside THIS repository's tree. The
     override is the reader's consent about their own text and does not reach
-    it. The path inside is only named; the refusal comes before anything
+    it. The licence sentence comes first either way: without the override the
+    shared check would otherwise advise setting it, which could only lead
+    here. The path inside is only named; the refusal comes before anything
     exists there."""
     shelf = _load_shelf()
     work = {"id": "demo-work", "cards": "local"}
     inside = shelf.REPO / ".scratch-test-ayl"
     assert not inside.exists()
     monkeypatch.setattr(config, "AYL_HOME", inside)
-    monkeypatch.setenv(OVERRIDE, "1")
+    monkeypatch.setenv(OVERRIDE, override)
     with pytest.raises(RuntimeError, match="the licence boundary is the repository") as refused:
         shelf.card_path(work)
-    # The second check refused, after the shared one let the work tree through.
+    # The licence check refused, not the shared one and its advice.
     assert not isinstance(refused.value, home.WorkTreeRefusal)
     assert f"{OVERRIDE}=1 does not apply" in str(refused.value)
     with pytest.raises(RuntimeError, match="the licence boundary is the repository"):

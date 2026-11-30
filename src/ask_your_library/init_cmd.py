@@ -749,8 +749,8 @@ def _run(args) -> int:
         index_refused = True
     legacy = legacy_indexes()
     for path, notice in legacy:
-        # The refusal above already named the move of this one, and its
-        # notice's "keep it where it is" is the very thing that was refused.
+        # The refusal above already named the move of this one and the
+        # override; its notice would only say the same again.
         if not (index_refused and path == reader_index):
             note(notice)
         if path.name == "lancedb" and demo_state(path, embed, {})[0] == "complete":

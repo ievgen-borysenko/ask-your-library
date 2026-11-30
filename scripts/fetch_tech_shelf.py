@@ -24,7 +24,8 @@ one for themself (section 2(a)(1)(B)), so they also get a model-written card
 `ask_your_library.home.private_dir` refuses a folder inside a git work tree
 unless AYL_ALLOW_WORK_TREE=1 (the one override of every such refusal, ADR-032).
 Inside this repository the override does not apply: the licence boundary is the
-repository, and `card_path` and `write_card` refuse it whatever the variable says.
+repository, and `card_path` and `write_card` refuse it first, whatever the
+variable says.
 
 Stages (all cached in corpus-tech/raw/, safe to re-run):
   uv run scripts/fetch_tech_shelf.py --stage fetch      # download, nothing else
@@ -1019,11 +1020,14 @@ CARDS_DIR = SHELF / "cards"
 
 
 def local_cards_dir() -> Path:
-    """$AYL_HOME/cards/tech, refused when AYL_HOME resolves inside a git work
-    tree (`ask_your_library.home.private_dir`). Imported here, not at the top,
-    so the stages that need no configuration keep importing none."""
-    from ask_your_library.home import private_dir
+    """$AYL_HOME/cards/tech, refused inside this repository first
+    (`refuse_in_this_repository`, the licence rule the override does not
+    reach), then when AYL_HOME resolves inside any git work tree
+    (`ask_your_library.home.private_dir`). Imported here, not at the top, so
+    the stages that need no configuration keep importing none."""
+    from ask_your_library.home import ayl_home, private_dir
 
+    refuse_in_this_repository(ayl_home() / "cards" / SHELF_NAME)
     return private_dir("cards", SHELF_NAME)
 
 # How much of a work the model is shown. Never the whole book: the shelf is 5 MB
@@ -1375,23 +1379,28 @@ def card_path(work: dict) -> Path:
     if model_card_is_local(work):
         from ask_your_library.home import private_file
 
-        # The one check of every write sink first, override and all (ADR-032):
-        # it refuses any work tree, and a symlink whatever the override says.
+        # The licence rule first: inside this repository the shared check's
+        # advice (set AYL_ALLOW_WORK_TREE=1) would only lead to this refusal.
+        # Then the one check of every write sink, override and all (ADR-032):
+        # any other work tree, and a symlink whatever the override says.
+        refuse_in_this_repository(path, work)
         private_file(path, "cards")
-        refuse_in_this_repository(work, path)
     return path
 
 
-def refuse_in_this_repository(work: dict, path: Path) -> None:
+def refuse_in_this_repository(path: Path, work: dict | None = None) -> None:
     """The licence rule, which AYL_ALLOW_WORK_TREE does not reach: no
     model-written card of a NoDerivatives work is ever written inside this
     repository's tree. The override is the reader's consent about their own
     text in a work tree of their own; it cannot consent for the work's
-    licensor in the project's public repository. So this check stands after
-    `private_file` has let a work tree through on the override."""
+    licensor in the project's public repository. It runs before the shared
+    check (`private_dir` for the folder, `private_file` for the file), so a
+    reader inside this repository is told the licence rule, not to set an
+    override that would not help, and it stands whatever the override says."""
     if path.resolve().is_relative_to(REPO.resolve()):
         raise RuntimeError(
-            f"{work['id']}: a local card may not be written inside this repository ({path}): "
+            f"{work['id'] + ': ' if work else ''}a local card may not be written inside this "
+            f"repository ({path}): "
             f"no model-written card of a NoDerivatives work is ever written here, whatever "
             f"its `cards:` says — the licence boundary is the repository. "
             f"AYL_ALLOW_WORK_TREE=1 does not apply: it is consent about your own text, not "
@@ -1409,7 +1418,7 @@ def write_card(work: dict, path: Path, text: str) -> None:
         # Again here, not only in `card_path`: with the override set, the
         # re-check inside `write_private` does not refuse a folder that came to
         # resolve into this repository after `card_path` judged it.
-        refuse_in_this_repository(work, path)
+        refuse_in_this_repository(path, work)
         write_private(path, text, "cards")
     else:
         path.write_text(text, encoding="utf-8")

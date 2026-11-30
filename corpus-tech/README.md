@@ -155,12 +155,12 @@ card, to `AYL_HOME` — and that folder is refused when it resolves inside a git
 check every place the reader's text is written goes through
 ([ADR-032](../docs/adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override)).
 That check's one override, `AYL_ALLOW_WORK_TREE=1`, covers other work trees but never this
-repository's own: a second check, `refuse_in_this_repository()` in `card_path()` and again in
-`write_card()`, refuses a local card inside this repository whatever the variable says, because the
-licence boundary is the repository and a reader's consent about their own text cannot consent for a
-licensor. The rule, the belt-and-braces check, the refusal and the committed ND cards being
-structure cards and nothing else are all tests (`tests/test_tech_shelf.py`, `tests/test_home.py`,
-`tests/test_work_tree_boundary.py`).
+repository's own: the shelf's own check, `refuse_in_this_repository()`, run before the shared one in
+`local_cards_dir()`, `card_path()` and `write_card()`, refuses a local card inside this repository
+whatever the variable says, because the licence boundary is the repository and a reader's consent
+about their own text cannot consent for a licensor. The rule, the belt-and-braces check, the refusal
+and the committed ND cards being structure cards and nothing else are all tests
+(`tests/test_tech_shelf.py`, `tests/test_home.py`, `tests/test_work_tree_boundary.py`).
 
 ### Local cards and AYL_HOME
 
