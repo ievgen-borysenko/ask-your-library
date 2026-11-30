@@ -171,11 +171,17 @@ def test_a_reply_with_no_json_at_all_is_recorded_with_a_reason(monkeypatch, tmp_
 
 
 def test_a_malformed_reply_is_recorded_with_the_parser_s_own_reason(monkeypatch, tmp_path):
-    scripted(monkeypatch, '{"mode": "answer", }', PLAN_REPLY)
+    malformed = '{"mode": "answer", }'
+    # The parser's own wording, asked of the running interpreter: CPython
+    # 3.14.4 says "Illegal trailing comma" where earlier ones said
+    # "Expecting property name", and the record carries whichever it says.
+    with pytest.raises(json.JSONDecodeError) as parsed:
+        json.loads(malformed)
+    scripted(monkeypatch, malformed, PLAN_REPLY)
     with plan_recording.PlanRecorder(tmp_path / "r.jsonl", FACTS) as recorder:
         with recorder.item("c01"):
             llm.ask_json(PLAN_RULES, "payload", role="plan")
-    assert "Expecting property name" in lines_of(recorder.path)[1]["error"]
+    assert parsed.value.msg in lines_of(recorder.path)[1]["error"]
 
 
 def test_two_plan_calls_of_one_item_are_numbered(monkeypatch, tmp_path):

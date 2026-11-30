@@ -24,6 +24,11 @@
   with any of these inside a repository stops at its first command:
   [upgrading](upgrading.md#from-05x-to-060) has the moves. The UI smoke test keeps its server's
   state in the system temp directory, not under a `--basetemp` inside the checkout.
+- **The locked OpenTelemetry packages are updated for an advisory.** `uv.lock` moves
+  opentelemetry-api 1.45.1 to 1.45.2 (GHSA-mf5v-w3w3-f6cg), with opentelemetry-sdk 1.45.2 and the
+  0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in
+  only with the `ui` extra, through Chainlit's tracing dependency. No constraint in
+  `pyproject.toml` changes.
 
 ## 0.5.2 (2026-11-13)
 
