@@ -232,7 +232,36 @@ def private_file(path: Path, kind: str | None = None) -> Path:
 _before_replace = None
 
 
-def write_private(path: Path, text: str, kind: str | None = None) -> Path:
+def _held_path(directory: int) -> Path | None:
+    """The path the folder descriptor `directory` holds now, as the kernel
+    names it (`F_GETPATH` on macOS, `/proc/self/fd` on Linux), or None where
+    neither exists. What `write_private` writes into is the descriptor, so a
+    rule about WHERE the file may land is judged on this, not on a path
+    string resolved a moment earlier."""
+    try:
+        import fcntl
+        if hasattr(fcntl, "F_GETPATH"):
+            raw = fcntl.fcntl(directory, fcntl.F_GETPATH, bytes(1024))
+            return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+    except OSError:
+        return None
+    proc = Path(f"/proc/self/fd/{directory}")
+    try:
+        return Path(os.readlink(proc))
+    except OSError:
+        return None
+
+
+def _lands_under(root: Path, folder: Path, directory: int | None) -> bool:
+    """Whether a file written into `folder` (and, once it is open, into the
+    descriptor `directory`) lands under `root`, both resolved."""
+    root = Path(root).resolve()
+    held = _held_path(directory) if directory is not None else None
+    return any(where.resolve().is_relative_to(root) for where in (folder, held) if where)
+
+
+def write_private(path: Path, text: str, kind: str | None = None,
+                  forbid_under: Path | None = None) -> Path:
     """Write `text` to `path` under `AYL_HOME` without ever writing through
     what is already there.
 
@@ -244,13 +273,30 @@ def write_private(path: Path, text: str, kind: str | None = None) -> Path:
     rather than followed. Right before the rename the folder is checked again:
     if its path no longer resolves to the folder that was validated, or that
     folder now lies inside a git work tree (and the override is not set), the
-    write is refused and the temporary file removed."""
+    write is refused and the temporary file removed.
+
+    `forbid_under` is a folder this file may never land in, whatever
+    `AYL_ALLOW_WORK_TREE` says — the engineer's shelf passes its own
+    repository, the licence boundary of a NoDerivatives card. It is judged on
+    the folder that is opened and on the path its descriptor holds, before the
+    first byte and again right before the rename, so a link retargeted after a
+    caller's own check cannot carry the file there."""
     path = private_file(path, kind)
     folder = refuse_in_work_tree(path.parent.resolve(), kind)
+
+    def forbidden(directory: int | None) -> bool:
+        return forbid_under is not None and _lands_under(forbid_under, folder, directory)
+
+    refusal_text = (f"{path} would land inside {forbid_under}, where it is never written, "
+                    f"whatever {ALLOW_WORK_TREE} says. Nothing was written.")
+    if forbidden(None):
+        raise RuntimeError(refusal_text)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
     temporary = f".{path.name}.{secrets.token_hex(8)}.tmp"
     try:
+        if forbidden(directory):
+            raise RuntimeError(refusal_text)
         handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600,
                          dir_fd=directory)
         try:
@@ -278,6 +324,9 @@ def write_private(path: Path, text: str, kind: str | None = None) -> Path:
             raise RuntimeError(f"{path.parent} changed while {path.name} was being written: "
                                f"it no longer resolves to the folder that was checked, or that "
                                f"folder is now inside a git work tree. Nothing was written.")
+        if forbidden(directory):
+            os.unlink(temporary, dir_fd=directory)
+            raise RuntimeError(refusal_text)
         os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
     except BaseException:
         try:

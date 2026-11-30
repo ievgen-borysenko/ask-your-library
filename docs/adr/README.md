@@ -1903,7 +1903,10 @@ tree, whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
 not help). The override is the reader's consent about their own text in a work tree of their own;
 the licence boundary is the repository, and that consent cannot be given for the work's licensor in
 the project's public repository. In any other work tree the override lets a local card through like
-every other sink.
+every other sink. The writer makes the same check itself (`home.write_private` with `forbid_under`),
+on the folder it opens and the path its descriptor holds, before the first byte and again right
+before the rename, so a card folder link retargeted into the repository after the shelf's own check
+is refused there too.
 
 **Read commands are refused too.** `ayl ask`, `ayl doctor` and `ayl books` only read the index, and
 the preflight reports an index inside a work tree as a problem for them (status 1), as it did for a

@@ -872,6 +872,18 @@ def test_write_private_re_check_honours_the_override_the_same_way(tmp_path, monk
     assert (folder / "card.md").read_text(encoding="utf-8") == "text\n"
 
 
+def test_write_private_never_lands_under_its_forbidden_root_whatever_the_override_says(
+        tmp_path, monkeypatch):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(RuntimeError, match="where it is never written"):
+        home.write_private(repo / "card.md", "text", "cards", forbid_under=repo)
+    assert not (repo / "card.md").exists()
+    (tmp_path / "out").mkdir()
+    home.write_private(tmp_path / "out" / "card.md", "text", "cards", forbid_under=repo)
+    assert (tmp_path / "out" / "card.md").read_text(encoding="utf-8") == "text"
+
+
 def test_a_symlinked_file_is_refused_whatever_the_override_says(tmp_path, monkeypatch, allow):
     repo = work_tree(tmp_path / "repo")
     folder = tmp_path / "ayl"
@@ -1001,6 +1013,48 @@ def test_a_local_card_inside_this_repository_is_refused_whatever_the_override_sa
     with pytest.raises(RuntimeError, match="the licence boundary is the repository"):
         shelf.write_card(work, inside / "cards" / "tech" / "demo-work.md", "# card\n")
     assert not inside.exists()
+
+
+@pytest.mark.parametrize("when", ["before the writer", "before the rename"])
+def test_a_card_folder_link_retargeted_into_this_repository_is_refused_by_the_writer(
+        tmp_path, monkeypatch, when):
+    """The licence check and the writer judge the same folder. The card
+    folder is a link outside any work tree when `card_path` and the shelf's
+    own check pass, and is retargeted into the shelf's repository afterwards —
+    just before the writer opens it, or between the write and the rename. With
+    the override set, the writer still refuses it, and nothing lands in the
+    repository."""
+    shelf = _load_shelf()
+    repository = work_tree(tmp_path / "shelf-checkout")
+    monkeypatch.setattr(shelf, "REPO", repository)
+    inside = repository / "cards-here"
+    inside.mkdir()
+    outside = tmp_path / "outside-cards"
+    outside.mkdir()
+    ayl_home = tmp_path / "ayl"
+    (ayl_home / "cards").mkdir(parents=True)
+    link = ayl_home / "cards" / "tech"
+    link.symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(config, "AYL_HOME", ayl_home)
+    monkeypatch.setenv(OVERRIDE, "1")
+    work = {"id": "demo-work", "cards": "local"}
+    path = shelf.card_path(work)
+
+    def retarget(*_):
+        link.unlink()
+        link.symlink_to(inside, target_is_directory=True)
+    if when == "before the writer":
+        real = home.write_private
+
+        def swapped(*args, **kwargs):
+            retarget()
+            return real(*args, **kwargs)
+        monkeypatch.setattr(home, "write_private", swapped)
+    else:
+        monkeypatch.setattr(home, "_before_replace", retarget)
+    with pytest.raises(RuntimeError, match="Nothing was written"):
+        shelf.write_card(work, path, "# card\n")
+    assert list(inside.iterdir()) == [] and list(outside.iterdir()) == []
 
 
 def _load_shelf():

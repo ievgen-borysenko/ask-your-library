@@ -1415,11 +1415,14 @@ def write_card(work: dict, path: Path, text: str) -> None:
     if model_card_is_local(work):
         from ask_your_library.home import write_private
 
-        # Again here, not only in `card_path`: with the override set, the
-        # re-check inside `write_private` does not refuse a folder that came to
-        # resolve into this repository after `card_path` judged it.
+        # Again here, not only in `card_path`, for the sentence that names the
+        # licence rule; and then inside the writer (`forbid_under`), on the
+        # folder it really opens, before the first byte and again before the
+        # rename: these checks judge a path string, which a link retargeted a
+        # moment later would no longer match, and the override does not reach
+        # the writer's own check either.
         refuse_in_this_repository(path, work)
-        write_private(path, text, "cards")
+        write_private(path, text, "cards", forbid_under=REPO)
     else:
         path.write_text(text, encoding="utf-8")
 
