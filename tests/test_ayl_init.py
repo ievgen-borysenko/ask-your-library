@@ -26,7 +26,7 @@ from ask_your_library.index_meta import expected_chunker, write_index_meta
 from ask_your_library.i18n import t
 from ask_your_library.ingest.ledger import open_ledger
 from ask_your_library.ui import launcher
-from conftest import REPO
+from conftest import REPO, run_fresh
 
 ANSWERS, EMBEDS = "answers-model:7b", "embeds-model"
 # The real pull, kept before any fixture replaces it with a recorder.
@@ -738,6 +738,45 @@ def test_the_env_resolution_never_prints_a_credential_written_into_a_url(machine
     assert f"LANGCHAIN_ENDPOINT={dataflow.NOT_SHOWN}" in out
 
 
+def test_the_env_resolution_never_prints_a_protected_value_on_any_line(tmp_path):
+    """Pre-existing, found in review: a project `.env` may interpolate a
+    protected value into any setting, and the lines that print a value
+    printed it. Two canaries, built here at run time — one as the OpenRouter
+    key, one as an unrelated `*_TOKEN` — go into a model row whole, into
+    another inside a longer value, into the index path of the closing line,
+    and into AYL_HOME, which puts them into the header and into the source
+    label of every row `config.env` decided. Neither canary is in either
+    stream; each such line is replaced whole by one naming only its setting."""
+    import secrets
+    canaries = ["cnry" + secrets.token_hex(8) for _ in range(2)]
+    ayl_home = tmp_path / canaries[0] / "home"
+    ayl_home.mkdir(parents=True)
+    (ayl_home / "config.env").write_text("OLLAMA_URL=http://localhost:11434\n",
+                                         encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "OLLAMA_LLM_MODEL=${OPENROUTER_API_KEY}\n"
+        "OLLAMA_EMBED_MODEL=bge-${MY_SERVICE_TOKEN}-m3\n"
+        f"LIBRARY_DB_PATH={tmp_path}/${{OPENROUTER_API_KEY}}/index\n"
+        f"AYL_HOME={tmp_path}/${{OPENROUTER_API_KEY}}/home\n", encoding="utf-8")
+    child = run_fresh("import os\n"
+                      "os.environ.pop('AYL_HOME', None)   # from the .env, interpolated\n"
+                      "from ask_your_library import ayl\n"
+                      "raise SystemExit(ayl.main(['init', '--print-env-resolution']))",
+                      cwd=tmp_path, check=False,
+                      **dict(zip(("OPENROUTER_API_KEY", "MY_SERVICE_TOKEN"), canaries)))
+    assert child.returncode == 0, child.stderr
+    for canary in canaries:
+        assert canary not in child.stdout and canary not in child.stderr
+    out = child.stdout
+    for setting in ("OLLAMA_LLM_MODEL", "OLLAMA_EMBED_MODEL", "LIBRARY_DB_PATH", "AYL_HOME",
+                    "OLLAMA_URL"):     # the last one only through its source label
+        assert f"  {setting}: <row not shown: it holds a protected value>" in out, setting
+    assert "Where each setting comes from: <line not shown: it holds a protected value>" in out
+    assert "  -> <line not shown: it holds a protected value>" in out
+    assert f"OPENROUTER_API_KEY=<set, {len(canaries[0])} chars>" in out
+    assert "  LLM_BACKEND=" in out, "a line holding nothing protected is printed as it was"
+
+
 # --- the two child processes, as they are started -------------------------------------
 
 def test_the_demo_build_and_the_doctor_are_started_with_these_arguments(monkeypatch, tmp_path):
@@ -880,8 +919,9 @@ def test_a_typo_in_embed_backend_from_a_dotenv_is_refused_with_its_source(machin
     monkeypatch.setenv("EMBED_BACKEND", "ollma")
     assert init("--no-demo") == 2
     err = capsys.readouterr().err
-    assert f"EMBED_BACKEND='ollma' [{dotenv}] is not a backend" in err
-    assert "one of ollama, openrouter" in err
+    assert f"EMBED_BACKEND [{dotenv}] is not a backend" in err
+    assert "one of ollama, openrouter, and the value set is neither (not shown)" in err
+    assert "ollma" not in err, "the value is not echoed: a .env may interpolate a key into it"
     assert machine.tags.calls == 0 and machine.pulls == [] and not machine.home.exists()
 
 

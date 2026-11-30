@@ -124,7 +124,7 @@ CATALOGUE_QUESTION = _T["starter_catalog"]["en"]
 RESOLVED = (*dataflow.DATA_FLOW_VARS, "OLLAMA_LLM_MODEL", "OLLAMA_EMBED_MODEL",
             "ORCHESTRATOR_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_ENV_FILE",
             "LIBRARY_DB_PATH", "AYL_HOME", home.ALLOW_WORK_TREE)
-SECRET_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+PROTECTED_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 
 # --- printing -------------------------------------------------------------------
@@ -230,17 +230,21 @@ def mode_of(llm_backend: str, embed_backend: str) -> str:
 
 def switch_problems() -> list[str]:
     """Each mode switch whose value config.py would not run with, named with
-    its value, where it came from and what it may be."""
+    where it came from and what it may be — not with the value itself, which
+    a `.env` may have interpolated from anything, a key included."""
     found = []
     for name in SWITCHES:
         raw = os.environ.get(name)
         if raw is None or (BLANK_IS_DEFAULT[name] and not raw.strip()):
             continue
         if raw not in BACKENDS:
-            found.append(f"{name}={raw!r} [{config.setting_source(name)}] is not a backend: "
-                         f"it must be one of {', '.join(BACKENDS)}"
-                         + ("" if BLANK_IS_DEFAULT[name] else " (blank is not the default "
-                            "for this one)"))
+            allowed = (f"it must be one of {', '.join(BACKENDS)}, and the value set is neither "
+                       f"(not shown)" + ("" if BLANK_IS_DEFAULT[name] else
+                                         " (blank is not the default for this one)"))
+            source = config.setting_source(name)
+            found.append(held_back(f"{name} [{source}] is not a backend: {allowed}", (source,),
+                                   f"{name} is not a backend: {allowed}; where it was set is "
+                                   f"not shown either, as it holds a protected value"))
     return found
 
 
@@ -474,22 +478,55 @@ def ask(question: str) -> bool:
 
 # --- --print-env-resolution -----------------------------------------------------
 
+# Below this length a protected value is matched only as a whole printed field:
+# a 1-3 character value is no credential, and looked for INSIDE a line it
+# would hide every line holding that digit or letter.
+PROTECTED_MATCH_MIN = 4
+
+
+def held_back(line: str, fields: tuple[str, ...], instead: str) -> str:
+    """The one gate every line of `--print-env-resolution` goes through:
+    `line` as it is when it holds the value of no protected variable — one
+    whose NAME carries a part of `PROTECTED_NAME_PARTS`, whatever row it is
+    in — and otherwise `instead`, a constant that names only the setting.
+
+    It compares and nothing else: no protected value is returned, kept or
+    substituted into anything, so a value that turns up in an unexpected
+    place — interpolated by a `.env` into a model name, or into AYL_HOME and
+    so into the path of the `config.env` a row names as its source — hides
+    the whole line rather than a part someone thought of. A value of
+    PROTECTED_MATCH_MIN characters or more is looked for anywhere in the
+    line; a shorter one only as one of the printed `fields`, whole."""
+    for name, value in os.environ.items():
+        if not value or not any(part in name for part in PROTECTED_NAME_PARTS):
+            continue
+        if (len(value) >= PROTECTED_MATCH_MIN and value in line) or value in fields:
+            return instead
+    return line
+
+
 def print_env_resolution() -> int:
+    """Where each setting came from, and its value — never a protected one.
+    A protected variable's own row says only that it is set and how long it
+    is; every line, its own included, then goes through `held_back`, which
+    prints it unchanged or replaces it whole with a line naming the setting
+    (a protected value anywhere else is pre-existing, found in review)."""
     project = (described(config.PROJECT_ENV) if config.PROJECT_ENV is not None
                else "the project's .env (none found)")
-    say("Where each setting comes from, highest first: exported, then "
-        f"{project}, then "
-        f"{config.HOME_CONFIG}{'' if config.HOME_CONFIG.is_file() else ' (absent)'}, "
-        f"then the default.")
+    say(held_back("Where each setting comes from, highest first: exported, then "
+                  f"{project}, then "
+                  f"{config.HOME_CONFIG}{'' if config.HOME_CONFIG.is_file() else ' (absent)'}, "
+                  f"then the default.", (),
+                  "Where each setting comes from: <line not shown: it holds a protected value>"))
     for name in RESOLVED:
         value = os.environ.get(name)
         if value is None:
             shown = "(unset)"
         elif name == home.ALLOW_WORK_TREE:
             # Only the state the check reads, never the value: a `.env` may
-            # interpolate it from anything, a key included (`${...}`).
+            # interpolate it from anything (`${...}`).
             shown = "1 (set)" if home.work_tree_allowed() else "ignored: not 1"
-        elif any(part in name for part in SECRET_PARTS):
+        elif any(part in name for part in PROTECTED_NAME_PARTS):
             shown = f"<set, {len(value)} chars>" if value else "(blank)"
         elif name in dataflow.ENDPOINT_VARS:
             shown = dataflow.shown_url(value) if value else "(blank)"
@@ -497,9 +534,13 @@ def print_env_resolution() -> int:
             # Not a URL (a model name, a path, a flag): as it is, unless it
             # holds an @, which no value of these needs.
             shown = dataflow.NOT_SHOWN if "@" in value else value
-        say(f"  {name}={shown}  [{config.setting_source(name)}]")
-    say(f"  -> answering: {config.LLM_BACKEND}, embeddings: {config.EMBED_BACKEND}, "
-        f"index: {config.DB_PATH} ({config.DB_CHOICE.reason})")
+        source = config.setting_source(name)
+        say(held_back(f"  {name}={shown}  [{source}]", (shown, source),
+                      f"  {name}: <row not shown: it holds a protected value>"))
+    index = str(config.DB_PATH)
+    say(held_back(f"  -> answering: {config.LLM_BACKEND}, embeddings: {config.EMBED_BACKEND}, "
+                  f"index: {index} ({config.DB_CHOICE.reason})", (index,),
+                  "  -> <line not shown: it holds a protected value>"))
     return 0
 
 

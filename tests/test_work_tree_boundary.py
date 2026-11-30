@@ -149,7 +149,8 @@ def test_the_env_resolution_prints_the_override_s_state_never_its_value(tmp_path
     included, and the key's own row is masked: the override's row says only
     the state the check reads. The canary is the key's value, and it is in
     neither stream."""
-    canary = "review-canary-5d1e"
+    import secrets
+    canary = "cnry" + secrets.token_hex(8)
     (tmp_path / ".env").write_text(f"{line}\n", encoding="utf-8")
     child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, OPENROUTER_API_KEY=canary)
     assert child.returncode == 0, child.stderr

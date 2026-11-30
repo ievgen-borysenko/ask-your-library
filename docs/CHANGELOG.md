@@ -29,6 +29,14 @@
   0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in
   only with the `ui` extra, through Chainlit's tracing dependency. No constraint in
   `pyproject.toml` changes.
+- **No line of `ayl init --print-env-resolution` prints a protected value.** A project `.env` may
+  interpolate a key into any setting (`OLLAMA_LLM_MODEL=${OPENROUTER_API_KEY}`), or into `AYL_HOME`
+  and so into the `config.env` path a row names as its source, and those lines printed it while the
+  key's own row was masked. Every line now goes through one check against the values of the
+  variables named as protected (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`): a line that holds one is
+  replaced whole by a line naming only its setting. `ayl init` and the configuration no longer echo
+  the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or `LLM_REASONING` either: the error names
+  the setting and what it may be. Pre-existing; found in the review of #206.
 
 ## 0.5.2 (2026-11-13)
 

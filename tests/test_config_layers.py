@@ -180,3 +180,36 @@ def test_the_two_config_env_forms_the_installer_refuses_are_refused_here_too(tmp
     child = run_fresh(PROBE, cwd=tmp_path, check=False, AYL_HOME=str(home))
     assert child.returncode == 2 and "Traceback" not in child.stderr
     assert f"{home / 'config.env'}, line 2: {reason}" in child.stderr
+
+
+@pytest.mark.parametrize("setting, refusal", [
+    ("LLM_BACKEND", "LLM_BACKEND must be 'openrouter' or 'ollama'; the value set is neither "
+                    "(not shown)"),
+    ("LLM_REASONING", "LLM_REASONING must be 'off' or 'provider'; the value set is neither "
+                      "(not shown)"),
+    ("MAX_OUTPUT_TOKENS", "MAX_OUTPUT_TOKENS must be a whole number; the value set is not one "
+                          "(not shown)"),
+    ("OLLAMA_PRICE_IN_PER_MTOK", "OLLAMA_PRICE_IN_PER_MTOK must be a number; the value set is "
+                                 "not one (not shown)")])
+def test_a_refused_setting_is_named_without_its_value(tmp_path, setting, refusal):
+    """Pre-existing, found in review: a project `.env` may interpolate a key
+    into any setting, and the refusal of a bad value printed the value — the
+    key — on the way out (the backend errors with `!r`, the numbers through
+    `int()`'s and `float()`'s own message). Named, never echoed."""
+    import secrets
+    canary = "cnry" + secrets.token_hex(8)
+    (tmp_path / ".env").write_text(f"{setting}=${{OPENROUTER_API_KEY}}\n", encoding="utf-8")
+    child = run_fresh(PROBE, cwd=tmp_path, check=False, OPENROUTER_API_KEY=canary)
+    assert child.returncode != 0
+    assert refusal in child.stderr
+    assert canary not in child.stderr and canary not in child.stdout
+
+
+def test_an_unknown_embedding_backend_is_named_without_its_value():
+    import secrets
+    from ask_your_library.embeddings import get_embedder
+    canary = "cnry" + secrets.token_hex(8)
+    with pytest.raises(ValueError) as refused:
+        get_embedder(canary)
+    assert canary not in str(refused.value)
+    assert "expected ollama or openrouter" in str(refused.value)

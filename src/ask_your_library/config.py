@@ -375,14 +375,27 @@ def _env(name: str, default: str) -> str:
     return value if value.strip() else default
 
 
+def _number(name: str, default: str, kind=int):
+    """A numeric setting, parsed — refused without its value: a `.env` may
+    interpolate anything into it, a key included, and `int()`'s and
+    `float()`'s own errors repeat the string they could not read."""
+    try:
+        return kind(_env(name, default))
+    except ValueError:
+        what = "a whole number" if kind is int else "a number"
+        raise ValueError(f"{name} must be {what}; the value set is not one (not shown)") from None
+
+
 LLM_BACKEND = _env("LLM_BACKEND", "ollama")   # ollama | openrouter
 if LLM_BACKEND not in ("openrouter", "ollama"):
     # A typo ("ollma") must not silently fall back to either backend. Falling
     # back to the hosted one would send the question and passages outside while
     # the user believes the run is local; falling back to the local one would
     # leave a run that was meant to be hosted asking Ollama for a model nobody
-    # pulled. The value is named in the error, so the typo is visible.
-    raise ValueError(f"LLM_BACKEND must be 'openrouter' or 'ollama', got {LLM_BACKEND!r}")
+    # pulled. The setting is named, not its value: a `.env` may interpolate
+    # anything into it, a key included, and an error is printed.
+    raise ValueError("LLM_BACKEND must be 'openrouter' or 'ollama'; the value set is neither "
+                     "(not shown)")
 # qwen2.5:14b (9.0 GB) over qwen2.5:7b (4.7 GB): the local mini-eval in
 # docs/eval-results/2026-09-10-local-models.md is where the two were compared,
 # and 14b answers a multi-part question whole where 7b answers one half of it.
@@ -412,7 +425,9 @@ LLM_NEEDS_KEY = LLM_BACKEND != "ollama"
 # its own switch in llm.py. Anything else refuses to start.
 LLM_REASONING = _env("LLM_REASONING", "off")
 if LLM_REASONING not in ("off", "provider"):
-    raise ValueError(f"LLM_REASONING must be 'off' or 'provider', got {LLM_REASONING!r}")
+    # Named without its value, like LLM_BACKEND above.
+    raise ValueError("LLM_REASONING must be 'off' or 'provider'; the value set is neither "
+                     "(not shown)")
 # The key is also needed when the embeddings come from OpenRouter, whatever
 # runs the answering model; preflight and the UI gate check this one.
 OPENROUTER_NEEDS_KEY = LLM_NEEDS_KEY or EMBED_BACKEND == "openrouter"
@@ -425,7 +440,7 @@ OPENROUTER_ENV_FILE = Path(_env_file).expanduser() if _env_file else None
 # short answer; without a cap the provider pre-authorizes its model maximum
 # (65k tokens for the default model), which is an unbounded cost ceiling and
 # fails with 402 on a low balance.
-MAX_OUTPUT_TOKENS = int(_env("MAX_OUTPUT_TOKENS", "2048"))
+MAX_OUTPUT_TOKENS = _number("MAX_OUTPUT_TOKENS", "2048")
 
 # What observe sees of each retrieved passage (ADR-025, superseding ADR-012).
 # SEARCH_HIT_CHARS caps each hit of a search step or a coverage probe, however
@@ -444,7 +459,7 @@ MAX_OUTPUT_TOKENS = int(_env("MAX_OUTPUT_TOKENS", "2048"))
 # records which chunker built it (`ingest.chunking.CHUNKER_VERSION`).
 def _positive_int(name: str, default: str, unit: str = "characters", at_most: int | None = None,
                   why_at_most: str = "") -> int:
-    value = int(_env(name, default))      # a blank line in a copied .env means the default
+    value = _number(name, default)        # a blank line in a copied .env means the default
     if value <= 0:
         raise ValueError(f"{name} must be a positive number of {unit}, got {value}")
     if at_most is not None and value > at_most:
@@ -508,7 +523,7 @@ MAX_CLARIFY_CANDIDATES = _positive_int("MAX_CLARIFY_CANDIDATES", "5", unit="book
 # the reader's clarify reply does not count. A local model is slower and may load
 # cold, hence the longer per-call timeout in LLM_BACKEND=ollama.
 def _non_negative_int(name: str, default: str) -> int:
-    value = int(_env(name, default))      # a blank line in a copied .env means the default
+    value = _number(name, default)        # a blank line in a copied .env means the default
     if value < 0:
         raise ValueError(f"{name} must be 0 or a positive number of seconds, got {value}")
     return value
@@ -532,11 +547,11 @@ QUESTION_DEADLINE_S = _non_negative_int("QUESTION_DEADLINE_S", "1200" if LLM_BAC
 # OLLAMA_PRICE_* exist for people who want to book electricity; the OpenRouter
 # prices in a copied .env are not applied to the local mode.
 if LLM_BACKEND == "ollama":
-    PRICE_IN_PER_MTOK = float(_env("OLLAMA_PRICE_IN_PER_MTOK", "0"))
-    PRICE_OUT_PER_MTOK = float(_env("OLLAMA_PRICE_OUT_PER_MTOK", "0"))
+    PRICE_IN_PER_MTOK = _number("OLLAMA_PRICE_IN_PER_MTOK", "0", float)
+    PRICE_OUT_PER_MTOK = _number("OLLAMA_PRICE_OUT_PER_MTOK", "0", float)
 else:
-    PRICE_IN_PER_MTOK = float(_env("PRICE_IN_PER_MTOK", "0.06"))
-    PRICE_OUT_PER_MTOK = float(_env("PRICE_OUT_PER_MTOK", "0.12"))
+    PRICE_IN_PER_MTOK = _number("PRICE_IN_PER_MTOK", "0.06", float)
+    PRICE_OUT_PER_MTOK = _number("PRICE_OUT_PER_MTOK", "0.12", float)
 
 # --- UI language -----------------------------------------------------------
 # "ua" is this project's code for Ukrainian (kept distinct from the UK country code).
