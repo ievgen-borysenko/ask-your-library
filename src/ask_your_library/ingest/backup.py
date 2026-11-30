@@ -51,6 +51,7 @@ from pathlib import Path
 import lancedb
 
 from ..chat_db import SCHEMA_VERSION as CHAT_SCHEMA_VERSION
+from ..config import refuse_index_in_work_tree
 from ..home import WorkTreeRefusal, refuse_in_work_tree
 from ..index_meta import (CARD_CHUNKER_VERSION, CHUNKER_VERSION, META_TABLE,
                           SCHEMA_VERSION)
@@ -432,7 +433,12 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
         raise BackupError(f"refusing to restore {backup_dir}: it holds no {INDEX_DIR}/ directory")
     # Both targets, before anything is moved aside or written (ADR-032): the
     # index a restore writes, and the chat database when the backup holds one.
-    _refuse_in_work_tree(db_path, "index")
+    try:
+        # The index's own check: a `~` it was named with is judged both ways
+        # it is opened, literally by the moves below and expanded by LanceDB.
+        refuse_index_in_work_tree(db_path)
+    except WorkTreeRefusal as error:
+        raise BackupError(str(error)) from None
     if (backup_dir / CHAT_DB_NAME).is_file():
         _refuse_in_work_tree(Path(chat_db) if chat_db is not None else default_chat_db(), "chat")
     # `verify` reports these as problems and so has already refused above; this

@@ -1876,7 +1876,11 @@ One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink ca
 `home.write_private` keeps its two other guards unchanged: a symlink at the file's name is refused
 whatever the override says, and the folder is checked again right before the rename, now with the
 override honoured the same way as the first check. A symlink anywhere above is resolved first, as
-before, so a link outside a checkout that points into one is inside it.
+before, so a link outside a checkout that points into one is inside it. A path is judged as its
+writer opens it, and the check expands nothing itself: a command flag (`--db ~/x`) is expanded by
+its command, while a `~` in `LIBRARY_DB_PATH` is kept literal, which a restore's file moves take as
+`<cwd>/~/x` and LanceDB expands to `$HOME/x`, so both are judged. The consent is read on every call,
+never remembered: only the clause-2 notice is said once per process.
 
 **One override, `AYL_ALLOW_WORK_TREE=1`, and why exactly one.** A reader who keeps a work tree on
 purpose (a private notes repository, a Codespace whose home is under `/workspaces`, a developer's

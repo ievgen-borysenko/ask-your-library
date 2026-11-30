@@ -67,7 +67,7 @@ def use_choice(monkeypatch, choice):
     monkeypatch.setattr(config, "DB_CHOICE", choice)
     monkeypatch.setattr(config, "DB_PATH", choice.path)
     monkeypatch.setattr(preflight, "DB_PATH", choice.path)
-    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(config, "_db_notice_said", False)
 
 
 # --- the one check and its one override -------------------------------------
@@ -276,6 +276,19 @@ def test_index_clause_1_passes_with_the_override(tmp_path, monkeypatch, capsys, 
     assert err.count(NOTE + "the index at") == 1
 
 
+def test_confirm_db_path_checks_the_work_tree_again_on_every_call(tmp_path, monkeypatch):
+    """Only the clause-2 notice is said once per process; the consent is read
+    on every call, so an override removed between two calls refuses the
+    second, as it does at every other sink."""
+    repo = work_tree(tmp_path / "notes")
+    use_choice(monkeypatch, config.DbPathChoice(repo / "idx", 1, "named"))
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert config.confirm_db_path() == repo / "idx"
+    monkeypatch.delenv(OVERRIDE)
+    with pytest.raises(home.WorkTreeRefusal):
+        config.confirm_db_path()
+
+
 def test_index_clause_1_is_a_preflight_problem_for_a_read_command(tmp_path, monkeypatch):
     """`ayl ask`, `doctor` and `books` only READ the index, and are refused
     by the same rule: the index is already one `git add` from a commit."""
@@ -285,7 +298,7 @@ def test_index_clause_1_is_a_preflight_problem_for_a_read_command(tmp_path, monk
     assert problems.kinds == ["index_in_checkout"]
     assert preflight.exit_code(problems) == preflight.EXIT_NOT_READY
     monkeypatch.setenv(OVERRIDE, "1")
-    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(config, "_db_notice_said", False)
     assert preflight.check_environment(index_only=True).kinds == ["no_db"]
 
 
@@ -430,6 +443,63 @@ def test_restore_target_index_inside_a_work_tree_is_refused_before_anything_move
         restore(taken, repo / "idx", chat_db=tmp_path / "chat" / "chat.db")
     assert not (repo / "idx").exists() and not (tmp_path / "chat").exists()
     assert sorted(path.name for path in repo.iterdir()) == [".git"]
+
+
+def test_a_literal_tilde_in_library_db_path_is_judged_where_a_restore_writes_it(
+        built, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """`LIBRARY_DB_PATH='~/restored'` is kept literal, and a restore's moves
+    write `<cwd>/~/restored`. From inside a work tree, with HOME outside it,
+    that is the folder judged: `ayl restore` and the restore itself refuse it,
+    and nothing is written in the work tree."""
+    taken = backup(tmp_path / "db", tmp_path / "backups")
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("HOME", str(tmp_path / "reader"))
+    monkeypatch.chdir(repo)
+    with pytest.raises(BackupError, match="taken literally as"):
+        restore(taken, Path("~/restored"), chat_db=tmp_path / "chat" / "chat.db")
+    use_choice(monkeypatch, config.DbPathChoice(Path("~/restored"), 1, "named"))
+    assert ayl.main(["restore", str(taken)]) == 1
+    assert "taken literally as" in capsys.readouterr().err
+    assert sorted(path.name for path in repo.iterdir()) == [".git"]
+
+
+def test_a_literal_tilde_in_library_db_path_is_judged_where_lancedb_opens_it(
+        tmp_path, monkeypatch):
+    """LanceDB expands the same `~` on every open: with HOME inside a work tree
+    (a home folder kept in a dotfiles repository), the setting is refused
+    from a working directory outside any, and passes with the override."""
+    reader = work_tree(tmp_path / "reader")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("HOME", str(reader))
+    monkeypatch.chdir(elsewhere)
+    with pytest.raises(home.WorkTreeRefusal, match=f"{reader / 'restored'} is inside"):
+        config.refuse_index_in_work_tree(Path("~/restored"))
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert config.refuse_index_in_work_tree(Path("~/restored")) == Path("~/restored")
+
+
+def test_a_tilde_in_db_is_expanded_by_its_command_and_judged_expanded(
+        tmp_path, monkeypatch, capsys, fake_embedder):  # noqa: F811
+    """`--db ~/idx` is expanded by the command, which writes `$HOME/idx`, so
+    that is what is judged: from inside a work tree with HOME outside it the
+    index is built at HOME and nothing lands in the work tree; with HOME
+    inside one it is refused."""
+    books = tmp_path / "books"
+    write(books, "The Green Ledger - A. Keeper.txt", PARA * 4)
+    repo = work_tree(tmp_path / "notes")
+    reader = tmp_path / "reader"
+    reader.mkdir()
+    monkeypatch.setenv("HOME", str(reader))
+    monkeypatch.chdir(repo)
+    assert ayl.main(["add", str(books), "--db", "~/idx"]) == 0
+    assert (reader / "idx").is_dir()
+    assert sorted(path.name for path in repo.iterdir()) == [".git"]
+    capsys.readouterr()
+    monkeypatch.setenv("HOME", str(repo / "home"))
+    assert ayl.main(["add", str(books), "--db", "~/idx"]) == 1
+    assert f"{repo / 'home' / 'idx'} is inside the git work tree" in capsys.readouterr().err
+    assert not (repo / "home").exists()
 
 
 def test_restore_target_index_passes_with_the_override(built, tmp_path, capsys,  # noqa: F811

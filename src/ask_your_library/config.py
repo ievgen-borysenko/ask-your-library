@@ -294,7 +294,9 @@ def db_path_persists(choice: DbPathChoice | None = None) -> bool:
     return choice.clause == 1 and setting_source("LIBRARY_DB_PATH") != "exported"
 
 
-_db_confirmed = False
+# Whether this process has printed the clause-2 notice. Only the notice is said
+# once: the work-tree check is made again on every call (`confirm_db_path`).
+_db_notice_said = False
 
 
 def refuse_index_in_work_tree(path: Path, choice: DbPathChoice | None = None) -> Path:
@@ -307,20 +309,30 @@ def refuse_index_in_work_tree(path: Path, choice: DbPathChoice | None = None) ->
 
     `choice`, when the path is the configured index, adds the move to a
     clause-2 refusal: an index at the old default sits in the checkout it was
-    built in, and the reader is told how to get it out (`legacy_db_move`)."""
+    built in, and the reader is told how to get it out (`legacy_db_move`).
+
+    The path is judged as the writers open it, and a leading `~` names two
+    folders: the file operations of a restore or a move take `~/x` literally
+    (`<cwd>/~/x`), while `lancedb.connect` expands it to `$HOME/x` on every
+    open. A `LIBRARY_DB_PATH` keeps it literal, so both are judged, and either
+    inside a work tree refuses; a `--db` was expanded by its command already."""
     from .home import WorkTreeRefusal, refuse_in_work_tree      # home imports this module
+    given = Path(path)
+    opened = [given] + ([given.expanduser()] if given.expanduser() != given else [])
     try:
-        return refuse_in_work_tree(path, "index")
+        for each in opened:
+            refuse_in_work_tree(each, "index")
     except WorkTreeRefusal as error:
         if choice is None or choice.clause != 2:
             raise
         raise WorkTreeRefusal(f"{error} It is the old default, {LEGACY_DB_PATH}, read from the "
                               f"working directory. {legacy_db_move(choice)}.") from None
+    return path
 
 
 def confirm_db_path() -> Path:
     """Called where a command is about to use the configured index — never at
-    import, so `--help` and `--version` stay silent. Once per process:
+    import, so `--help` and `--version` stay silent. On every call:
 
     - every clause checks `DB_PATH` itself — the path resolved at import, the
       one that will be opened, not `AYL_HOME` read again — and refuses it
@@ -329,16 +341,17 @@ def confirm_db_path() -> Path:
       Read commands are refused as well as writes: an index inside a checkout
       is already one `git add` from a commit, and a reader who only ever asks
       would otherwise never hear about it;
-    - clause 2 then prints the notice (stderr, once).
+    - clause 2 then prints the notice (stderr, once per process: only the
+      notice is remembered, never the consent — an override removed between
+      two calls refuses the second, like any other sink, which reads it per
+      call).
 
     Returns `DB_PATH`."""
-    global _db_confirmed
-    if _db_confirmed:
-        return DB_PATH
+    global _db_notice_said
     refuse_index_in_work_tree(DB_PATH, DB_CHOICE)
-    if DB_CHOICE.clause == 2:
+    if DB_CHOICE.clause == 2 and not _db_notice_said:
         print(legacy_db_notice(DB_CHOICE), file=sys.stderr)
-    _db_confirmed = True
+        _db_notice_said = True
     return DB_PATH
 
 # --- orchestrator LLM (OpenAI-compatible endpoint; local Ollama by default) --

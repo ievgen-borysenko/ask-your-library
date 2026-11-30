@@ -37,7 +37,7 @@ def use_choice(monkeypatch, choice):
     it yet."""
     monkeypatch.setattr(config, "DB_CHOICE", choice)
     monkeypatch.setattr(config, "DB_PATH", choice.path)
-    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(config, "_db_notice_said", False)
 
 
 # --- the rule, clause by clause ----------------------------------------------
@@ -193,7 +193,7 @@ def test_the_preflight_is_where_a_command_first_uses_the_index(tmp_path, monkeyp
     preflight.check_environment(index_only=True)
     assert len(printed) == 1
     # and a path named with --db is the reader's: nothing is said about it
-    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(config, "_db_notice_said", False)
     preflight.check_environment(index_only=True, db_path=tmp_path / "named")
     assert len(printed) == 1
 

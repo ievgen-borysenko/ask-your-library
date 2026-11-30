@@ -819,7 +819,7 @@ def test_the_preflight_s_ollama_texts_carry_no_credential(monkeypatch):
     monkeypatch.setattr(preflight, "OLLAMA_URL", CREDENTIAL_URL)
     monkeypatch.setattr(preflight, "LLM_BACKEND", "ollama")
     monkeypatch.setattr(preflight, "DB_PATH", Path("/nonexistent/index"))
-    monkeypatch.setattr(config, "_db_confirmed", True)
+    monkeypatch.setattr(config, "_db_notice_said", True)
     for fake in (Tags(down=True), BadTags()):
         monkeypatch.setattr(preflight, "requests", fake)
         problems = preflight.check_environment(db_path=Path("/nonexistent/index"))

@@ -68,8 +68,13 @@ def git_work_tree_of(path: Path) -> Path | None:
     Resolved first, so a symlink that points into a checkout counts as inside
     it, and walked up from the nearest ancestor that exists, because the folder
     being checked is usually about to be created. A `.git` directory and a
-    `.git` file (a linked worktree, a submodule) both mark a work tree."""
-    here = Path(path).expanduser().resolve()
+    `.git` file (a linked worktree, a submodule) both mark a work tree.
+
+    Judged as given: a leading `~` is NOT expanded here. `Path("~/x")` is
+    `<cwd>/~/x` to every file operation, so expanding it would judge a folder
+    the writer never opens; a caller whose writer expands (a CLI flag, a
+    variable read with `expanduser`) expands before it asks."""
+    here = Path(path).resolve()
     for folder in (here, *here.parents):
         if (folder / ".git").exists():
             return folder
@@ -119,7 +124,7 @@ def refusal(path: Path, tree: Path, kind: str | None = None) -> str:
     which work tree, why that is refused, and the ways out — the smaller one
     for this kind, AYL_HOME when the path is under it, and the override."""
     what, variable, flag = OVERRIDES.get(kind, OVERRIDES[None])
-    given = Path(path).expanduser()
+    given = Path(path)
     real = given.resolve()
     home = ayl_home()
     # Which path is inside the checkout: AYL_HOME itself, or only this path —
@@ -128,6 +133,9 @@ def refusal(path: Path, tree: Path, kind: str | None = None) -> str:
     # the wrong thing.
     if real.is_relative_to(home) and home.is_relative_to(tree):
         where = f"AYL_HOME resolves to {home}, inside the git work tree {tree}"
+    elif given.parts and given.parts[0].startswith("~"):
+        # Not the home folder: file operations take a `~` literally.
+        where = f"{given}, taken literally as {real}, is inside the git work tree {tree}"
     elif real != given.absolute():
         where = f"{given} resolves to {real}, inside the git work tree {tree}"
     else:
@@ -211,7 +219,7 @@ def private_file(path: Path, kind: str | None = None) -> Path:
     override is consent to a work tree the reader chose, not to a link that
     sends the write somewhere nobody named. The work-tree half is
     `refuse_in_work_tree`, override and all."""
-    path = Path(path).expanduser()
+    path = Path(path)
     if path.is_symlink():
         raise RuntimeError(f"{path} is a symlink: a file that may never be shared is not "
                            f"written through a link, which could point into a checkout")
