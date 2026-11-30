@@ -146,30 +146,35 @@ the value a work gets when it names none, because a card nobody decided may be s
 commit. No work is `cards: local` today. A local card says `card_kind: local` in its front matter;
 its prompt asks for paraphrase only when the work is NoDerivatives.
 
-**No model-written card of a NoDerivatives work is ever written inside the repository tree,
-whatever its `cards:` says.** The model stage may only read the list `card_targets()` returns, which
-checks the licence as well as the manifest value: an ND work is offered only when the manifest asks
-for a local card, so one mislabelled `shared` is skipped before its text is read. Which folder a
-card goes to is decided in one function, `card_dir()`, which sends every card of an ND work, and
-every `local` card, to `AYL_HOME` — and that folder is refused when it resolves inside a git work
-tree. The rule, the belt-and-braces check, the refusal and the committed ND cards being structure
-cards and nothing else are all tests (`tests/test_tech_shelf.py`, `tests/test_home.py`).
+**No model-written card of a NoDerivatives work is written inside the repository tree, whatever its
+`cards:` says, unless the reader overrides the refusal on purpose.** The model stage may only read
+the list `card_targets()` returns, which checks the licence as well as the manifest value: an ND
+work is offered only when the manifest asks for a local card, so one mislabelled `shared` is skipped
+before its text is read. Which folder a card goes to is decided in one function, `card_dir()`, which
+sends every card of an ND work, and every `local` card, to `AYL_HOME` — and that folder is refused
+when it resolves inside a git work tree, by the one check every place the reader's text is written
+goes through, with its one override, `AYL_ALLOW_WORK_TREE=1`
+([ADR-032](../docs/adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override)).
+The rule, the refusal and the committed ND cards being structure cards and nothing else are all
+tests (`tests/test_tech_shelf.py`, `tests/test_home.py`, `tests/test_work_tree_boundary.py`).
 
 ### Local cards and AYL_HOME
 
 `AYL_HOME` is the reader's own folder for what is built on this machine and never shared. It
 defaults to `~/AskYourLibrary`, outside any checkout, and a local card of this shelf is
 `$AYL_HOME/cards/tech/<id>.md`. It is an environment variable, like `LIBRARY_DB_PATH`, and `.env`
-may set it. **It is never a folder inside the repository**: `.gitignore` is not a boundary — a
-`git add -f` walks through it — so the script checks the resolved path instead, and refuses to write
-a local card when `AYL_HOME` is inside any git work tree, this checkout or another, and refuses a
-card file that is a symlink. The card is written as a fresh file renamed over the name, so a hard
-link planted there is replaced, not written through, and the folder is checked again right before
-the rename. What it detects is a `.git` in the path or above it: a bare-repository
+may set it. **It is never a folder inside the repository unless you say so**: `.gitignore` is not a
+boundary — a `git add -f` walks through it — so the script checks the resolved path instead, and
+refuses to write a local card when `AYL_HOME` is inside any git work tree, this checkout or another,
+unless `AYL_ALLOW_WORK_TREE=1` — a reader's statement that the work tree is theirs, and that keeping
+a card they may not share out of any commit they push is then theirs to do — and refuses a card file
+that is a symlink whatever that variable says. The card is written as a fresh file renamed over the
+name, so a hard link planted there is replaced, not written through, and the folder is checked again
+right before the rename. What it detects is a `.git` in the path or above it: a bare-repository
 dotfiles setup (`git --git-dir=~/.dotfiles --work-tree=~`) leaves none in the home directory and is
-not detected, so with one, point `AYL_HOME` at a folder it does not track. `AYL_HOME` is
-also the default home of the index (`$AYL_HOME/index`, when `LIBRARY_DB_PATH` is unset), the
-scratchpads and the web chat's state, and later of the private shelf of the reader's own books
+not detected, so with one, point `AYL_HOME` at a folder it does not track. `AYL_HOME` is also the
+default home of the index (`$AYL_HOME/index`, when `LIBRARY_DB_PATH` is unset), the scratchpads and
+the web chat's state, and later of the private shelf of the reader's own books
 ([ADR-026](../docs/adr/README.md#adr-026-ayl_home-is-the-home-of-everything-built-on-this-machine-the-index-the-scratchpads-the-chat-database-the-private-shelf)).
 
 Build the local cards (all of them, or `--work` one; a model is called, see below), then index

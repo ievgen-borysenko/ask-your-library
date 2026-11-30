@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **The reader's text is refused inside a git work tree at every place it is written, whatever
+  path names it, with one override (#200, [ADR-032](adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override),
+  amending ADR-026).** Only the default index, the demo library, `config.env` and the local cards
+  were refused inside a repository; a path the reader named was obeyed. Since 0.5.0 the index is
+  the reader's own books, so the refusal now follows that text: the index under every rule that
+  chooses it (`LIBRARY_DB_PATH`, the old `data/lancedb`, the default, `--db`), the scratchpads
+  (`ayl ask` before its first question, the web chat at its start), the web chat's database and
+  auth secret (`ayl ui`, and `app.py` started directly, before anything is written; a checkout's
+  old `.chainlit/chat.db` included), a backup's destination, and a restore's index and chat
+  database targets, each before anything is created or moved. Read commands are refused too:
+  `ayl ask`, `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared
+  check (`home.refuse_in_work_tree`) does it everywhere; the refusal names the variable that
+  moves that one kind of file (`LIBRARY_DB_PATH`, `ASK_SCRATCH_DIR`, `AYL_CHAINLIT_DIR`) and the
+  one override, `AYL_ALLOW_WORK_TREE=1` (exactly `1`; read through the usual precedence, per
+  call), which lets every sink through with one stderr line per process and kind, never at
+  `--help`. An old `data/lancedb` refused in a checkout carries its move, with the override on
+  the backup that reads it out. The local cards lost their second, this-checkout-only check, which
+  ignored the override. A 0.5.x setup with any of these inside a repository stops at its first
+  command: [upgrading](upgrading.md#from-05x-to-060) has the moves. The UI smoke test keeps its
+  server's state in the system temp directory, not under a `--basetemp` inside the checkout.
+
 ## 0.5.2 (2026-11-13)
 
 A patch release of everything merged since 0.5.1: the search loop no longer runs a search it

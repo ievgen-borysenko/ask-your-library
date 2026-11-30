@@ -62,10 +62,18 @@ than assumed away. Details below.
   `$AYL_HOME/scratch/` (`~/AskYourLibrary/scratch/`), outside the checkout and never cleaned up
   automatically.
 - The index itself holds the full text of every book it was built from, at `LIBRARY_DB_PATH`, by
-  default `$AYL_HOME/index/` — refused inside a git work tree unless the variable names it.
+  default `$AYL_HOME/index/`.
 - The Chainlit UI stores chats, questions and answers included, in `chat.db` under
   `AYL_CHAINLIT_DIR` (by default `$AYL_HOME/ui/.chainlit/`, or a checkout's `.chainlit/` that
   already holds one, until 0.6.0 — never the directory the server was started in), a SQLite file.
+- **None of these is written inside a git work tree**, nor is a backup (`ayl backup <dir>`), a
+  restored index or chat database, the demo library or the local cards: each is refused, whatever
+  path names it, when that path resolves inside one, before anything is written
+  ([ADR-032](adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override)). A line in `.gitignore` is a convention a `git add -f` walks through; a
+  folder outside the tree cannot be committed by anyone. `AYL_ALLOW_WORK_TREE=1` is the one
+  override, for a work tree kept on purpose, and every command that uses it says so on stderr.
+  What is not detected: a bare-repository setup with no `.git` in the folder (dotfiles kept with
+  `git --git-dir=… --work-tree=~`), another version-control system, and a synced folder.
 - Optional LangSmith tracing (`LANGCHAIN_API_KEY`, or `LANGSMITH_API_KEY` with `LANGSMITH_TRACING`)
   sends prompts and retrieved text to LangSmith; `LANGSMITH_TRACING_V2=false` and
   `LANGCHAIN_TRACING_V2=false` together keep it off.

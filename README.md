@@ -122,10 +122,10 @@ at `0.6.0`.
 What this machine builds for you — your index, the demo library if you asked for it, the
 configuration `ayl init` writes, the scratchpads, the web chat's history — lives in
 `~/AskYourLibrary` (`AYL_HOME`) by default, rather than in the directory a command is typed in (a
-relative `LIBRARY_DB_PATH` you set is still read against that directory). An index an earlier
-version built in a clone's `data/lancedb` is still read there, with a notice, when a command runs
-in the directory that holds it, until `0.6.0`; [upgrading](docs/upgrading.md#the-index-moved-to-ayl_homeindex) has the two
-commands that move it.
+relative `LIBRARY_DB_PATH` you set is still read against that directory). None of it is written
+inside a git work tree, whatever path names it: every command refuses such a path unless
+`AYL_ALLOW_WORK_TREE=1`, so an index an earlier version built in a clone's `data/lancedb` is
+refused there too; [upgrading](docs/upgrading.md#from-05x-to-060) has the commands that move it.
 
 ### From a clone
 
