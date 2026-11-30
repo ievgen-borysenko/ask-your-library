@@ -700,8 +700,8 @@ def test_config_env_of_ayl_init_inside_a_work_tree_passes_with_the_override(
 def test_local_cards_inside_a_work_tree_are_refused_and_pass_with_the_override(
         tmp_path, monkeypatch, capsys):
     """The engineer's shelf's local cards (`scripts/fetch_tech_shelf.py`) go
-    through the same check and the same override — no second rule of their
-    own that would ignore it."""
+    through the same check, and in a work tree other than this repository the
+    same override lets them through."""
     shelf = _load_shelf()
     work = {"id": "demo-work", "cards": "local"}
     repo = work_tree(tmp_path / "repo")
@@ -717,6 +717,29 @@ def test_local_cards_inside_a_work_tree_are_refused_and_pass_with_the_override(
     shelf.write_card(work, path, "# card\n")
     assert path.read_text(encoding="utf-8") == "# card\n"
     assert capsys.readouterr().err.count(NOTE + "the local cards at") == 1
+
+
+def test_a_local_card_inside_this_repository_is_refused_whatever_the_override_says(
+        monkeypatch):
+    """The licence boundary is the repository: no model-written card of a
+    NoDerivatives work is ever written inside THIS repository's tree. The
+    override is the reader's consent about their own text and does not reach
+    it. The path inside is only named; the refusal comes before anything
+    exists there."""
+    shelf = _load_shelf()
+    work = {"id": "demo-work", "cards": "local"}
+    inside = shelf.REPO / ".scratch-test-ayl"
+    assert not inside.exists()
+    monkeypatch.setattr(config, "AYL_HOME", inside)
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository") as refused:
+        shelf.card_path(work)
+    # The second check refused, after the shared one let the work tree through.
+    assert not isinstance(refused.value, home.WorkTreeRefusal)
+    assert f"{OVERRIDE}=1 does not apply" in str(refused.value)
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository"):
+        shelf.write_card(work, inside / "cards" / "tech" / "demo-work.md", "# card\n")
+    assert not inside.exists()
 
 
 def _load_shelf():

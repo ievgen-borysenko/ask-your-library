@@ -54,10 +54,11 @@ refusal: `docs/add-your-own-books.md`.
 `docs/adr/README.md`). The index, the scratchpads, the web chat's database and auth secret, a
 backup's destination, a restore's targets, the demo library, `config.env` and the local cards are
 each refused, before anything is written, when their path resolves inside one — whatever named the
-path: a default under `AYL_HOME`, a variable or a flag. `AYL_ALLOW_WORK_TREE=1` is the one
-override, for a work tree kept on purpose, and every command that uses it says so on stderr. The
-check looks for a `.git` in the path or above it, after resolving symlinks; a bare-repository
-setup that tracks a home folder without one there is not detected
+path: a default under `AYL_HOME`, a variable or a flag. `AYL_ALLOW_WORK_TREE=1` is the one override,
+for a work tree kept on purpose, and every command that uses it says so on stderr; a local card
+stays refused inside this repository's own tree whatever it says (the licence boundary of the
+NoDerivatives works). The check looks for a `.git` in the path or above it, after resolving
+symlinks; a bare-repository setup that tracks a home folder without one there is not detected
 (`docs/privacy-and-threat-model.md`).
 
 One environment knob loads and runs code by design, and it is a test seam, not a feature:

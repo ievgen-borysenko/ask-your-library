@@ -27,7 +27,10 @@ reader who keeps a work tree on purpose. With the override set the write goes
 through, and one line on stderr per process and kind says where it went.
 `private_file` and `write_private` apply the same check to the file itself, so a
 symlink planted at the file's name cannot carry the write into a checkout; a
-symlinked FILE is refused whatever the override says.
+symlinked FILE is refused whatever the override says. One sink is stricter than
+this rule: a local card of the engineer's shelf (`scripts/fetch_tech_shelf.py`,
+`card_path`) is refused inside THIS repository's own tree whatever the override
+says. That boundary is a NoDerivatives licence's, not the reader's to waive.
 
 What is detected is a `.git` directory or file in the path or above it. A
 bare-repository setup whose work tree is elsewhere — dotfiles kept with

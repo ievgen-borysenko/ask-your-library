@@ -1871,7 +1871,7 @@ One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink ca
 | a restore | `--db` / the configured index, `--chat-db` / the chat database's place | both, before anything is moved aside or written (the chat target only when the backup holds a chat database) | `--db`, `--chat-db` |
 | the demo library and its cache | `$AYL_HOME/demo/` | `ayl init` before the build | `AYL_HOME` |
 | `config.env` | `$AYL_HOME/config.env` | `ayl init` step 4, through `home.write_private` | `AYL_HOME` |
-| the engineer's shelf's local cards | `$AYL_HOME/cards/tech/` | `scripts/fetch_tech_shelf.py`, folder and file | `AYL_HOME` |
+| the engineer's shelf's local cards | `$AYL_HOME/cards/tech/` | `scripts/fetch_tech_shelf.py`, folder and file; inside this repository refused whatever the override says (below) | `AYL_HOME` |
 
 `home.write_private` keeps its two other guards unchanged: a symlink at the file's name is refused
 whatever the override says, and the folder is checked again right before the rename, now with the
@@ -1889,6 +1889,14 @@ one thing — "my books' text may sit where `git add` reaches it" — and a swit
 seven decisions with the same answer and seven chances to forget one; the smaller, per-sink change
 already exists and is better: the variable that moves that one kind of file out of the tree, which
 every refusal names first.
+
+**The one place the override does not reach.** A local card of the engineer's shelf is a
+model-written card of a NoDerivatives work, and none is ever written inside this repository's own
+tree, whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
+(`fetch_tech_shelf.card_path` and `write_card`, after the shared check). The override is the
+reader's consent about their own text in a work tree of their own; the licence boundary is the
+repository, and that consent cannot be given for the work's licensor in the project's public
+repository. In any other work tree the override lets a local card through like every other sink.
 
 **Read commands are refused too.** `ayl ask`, `ayl doctor` and `ayl books` only read the index, and
 the preflight reports an index inside a work tree as a problem for them (status 1), as it did for a
