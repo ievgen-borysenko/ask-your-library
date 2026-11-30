@@ -501,6 +501,33 @@ def test_a_home_inside_a_git_work_tree_is_refused_for_the_configuration(machine,
     assert not (machine.home / "config.env").exists()
 
 
+@pytest.mark.parametrize("dry", [True, False], ids=["dry run", "real run"])
+@pytest.mark.parametrize("clause", [1, 2])
+def test_step_5_refuses_a_non_default_index_inside_a_work_tree(machine, capsys, monkeypatch,
+                                                              clause, dry):
+    """Not only the default (ADR-032): a LIBRARY_DB_PATH, or an old index in
+    the working directory, inside a work tree is refused by every command that
+    opens it, so `ayl init` says so in step 5 and in its status — once, not a
+    second time from the closing check — and the override lets it through."""
+    repo = machine.tmp / "notes"
+    (repo / ".git").mkdir(parents=True)
+    index = repo / "data" / "lancedb" if clause == 2 else repo / "index"
+    choice = config.DbPathChoice(index, clause, f"clause {clause}")
+    machine.mp.setattr(config, "DB_CHOICE", choice)
+    machine.mp.setattr(config, "DB_PATH", index)
+    flags = ("--dry-run", "--no-demo") if dry else ("--no-demo",)
+    assert init(*flags) == preflight.EXIT_NOT_READY
+    err = capsys.readouterr().err
+    assert err.count(f"{index} is inside the git work tree {repo.resolve()}") == 1
+    assert "AYL_ALLOW_WORK_TREE=1" in err
+    if clause == 2:
+        assert "AYL_ALLOW_WORK_TREE=1 " + command("ayl backup <dir>") in err
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    monkeypatch.setattr(home, "_announced", set())
+    assert init(*flags) == 0
+    assert "note: AYL_ALLOW_WORK_TREE=1, so the index at" in capsys.readouterr().err
+
+
 # --- the demo library: opt-in, and apart from the reader's index -------------------
 
 def test_demo_builds_the_starter_subset_into_its_own_index(machine, capsys):

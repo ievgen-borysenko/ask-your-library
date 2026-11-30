@@ -21,7 +21,8 @@ derivative and ND forbids distributing one. The licence does let a reader make
 one for themself (section 2(a)(1)(B)), so they also get a model-written card
 (`local_card: true`) that is written only under AYL_HOME, outside any checkout:
 `card_dir` sends every model-written card of a NoDerivatives work there, and
-`ask_your_library.home.private_dir` refuses a folder inside a git work tree.
+`ask_your_library.home.private_dir` refuses a folder inside a git work tree
+unless AYL_ALLOW_WORK_TREE=1 (the one override of every such refusal, ADR-032).
 
 Stages (all cached in corpus-tech/raw/, safe to re-run):
   uv run scripts/fetch_tech_shelf.py --stage fetch      # download, nothing else
@@ -1372,12 +1373,11 @@ def card_path(work: dict) -> Path:
     if model_card_is_local(work):
         from ask_your_library.home import private_file
 
-        private_file(path)
-        if path.resolve().is_relative_to(REPO.resolve()):
-            # `private_file` has refused this already; the second check costs
-            # nothing and names the rule the code exists for.
-            raise RuntimeError(f"{work['id']}: a local card may not be written inside "
-                               f"the repository ({path})")
+        # The one check, the same for this checkout and any other, and the
+        # same override (ADR-032): a second rule here that ignored it would
+        # make AYL_ALLOW_WORK_TREE=1 mean one thing to the cards and another
+        # to everything else.
+        private_file(path, "cards")
     return path
 
 
@@ -1389,7 +1389,7 @@ def write_card(work: dict, path: Path, text: str) -> None:
     if model_card_is_local(work):
         from ask_your_library.home import write_private
 
-        write_private(path, text)
+        write_private(path, text, "cards")
     else:
         path.write_text(text, encoding="utf-8")
 

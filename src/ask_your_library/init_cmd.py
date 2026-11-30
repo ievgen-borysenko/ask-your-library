@@ -123,7 +123,7 @@ CATALOGUE_QUESTION = _T["starter_catalog"]["en"]
 # the data is kept.
 RESOLVED = (*dataflow.DATA_FLOW_VARS, "OLLAMA_LLM_MODEL", "OLLAMA_EMBED_MODEL",
             "ORCHESTRATOR_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_ENV_FILE",
-            "LIBRARY_DB_PATH", "AYL_HOME")
+            "LIBRARY_DB_PATH", "AYL_HOME", home.ALLOW_WORK_TREE)
 SECRET_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 
@@ -734,18 +734,25 @@ def _run(args) -> int:
     step(5, "Libraries")
     reader_index = config.DB_PATH
     note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
-    if config.DB_CHOICE.clause == 3:
-        try:
-            home.refuse_in_work_tree(reader_index, "index")
-        except RuntimeError as error:
-            # An error state, not a remark: every command that opens this index
-            # refuses it, so the run is not set up — and says so in its status,
-            # the dry run's included, even when a demo library is built.
-            problem(str(error))
-            refused.append("your index's folder is refused")
+    index_refused = False
+    try:
+        # Whatever clause chose it (ADR-032): a LIBRARY_DB_PATH or an old
+        # index inside a checkout is refused by every command that opens it,
+        # exactly as a default there is.
+        config.refuse_index_in_work_tree(reader_index, config.DB_CHOICE)
+    except RuntimeError as error:
+        # An error state, not a remark: every command that opens this index
+        # refuses it, so the run is not set up — and says so in its status,
+        # the dry run's included, even when a demo library is built.
+        problem(str(error))
+        refused.append("your index's folder is refused")
+        index_refused = True
     legacy = legacy_indexes()
     for path, notice in legacy:
-        note(notice)
+        # The refusal above already named the move of this one, and its
+        # notice's "keep it where it is" is the very thing that was refused.
+        if not (index_refused and path == reader_index):
+            note(notice)
         if path.name == "lancedb" and demo_state(path, embed, {})[0] == "complete":
             # Every book in it came from the manifest: it IS a demo library,
             # and restoring it there keeps the reader's own index empty.
@@ -875,6 +882,10 @@ def knowable_closing(index: Path, reader: bool, embed: str) -> tuple[int, list[s
     a hosted configuration needs is the reader's to set (not a problem)."""
     problems = preflight.check_environment(index_only=True, db_path=index, backend=embed)
     kinds = set(problems.kinds) - {"no_key"}
+    if "index_in_checkout" in kinds:
+        # Step 5 has said it already, for the reader's index and the demo
+        # library alike (ADR-032): the status, not the sentence a second time.
+        return preflight.EXIT_NOT_READY, []
     if kinds & {"no_db", "no_tables"}:
         return (0 if reader else preflight.EXIT_NO_INDEX), []
     if kinds:

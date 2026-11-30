@@ -49,7 +49,7 @@ import lancedb
 from ..bookkey import (MAX_TITLE_LINE, UNKNOWN_AUTHOR, author_of, book_key, chunk_id, slug,
                        split_title_author, title_of)
 from .. import config
-from ..config import DB_PATH, EMBED_BACKEND, confirm_db_path
+from ..config import DB_PATH, EMBED_BACKEND, confirm_db_path, refuse_index_in_work_tree
 from ..dataflow import failure_text
 from ..embeddings import get_embedder
 from ..hints import command, script
@@ -1196,15 +1196,19 @@ def main(argv: list[str] | None = None, prog: str = "ayl-add") -> int:
             error=True)
         return 2
 
-    if args.db is None:
-        # The configured index is about to be used: the old-default notice, or
-        # the refusal of a default inside a git work tree (ADR-026). A --db
-        # was named, and is obeyed as it is.
-        try:
+    # The index is about to be used — written by `add` and `restore`, read and
+    # recovered by `backup`, read by `doctor`: the old-default notice, or the
+    # refusal of an index inside a git work tree (ADR-032). The configured one
+    # whatever clause chose it, and one named with --db alike: a path a reader
+    # typed is still a folder one `git add` can commit.
+    try:
+        if args.db is None:
             confirm_db_path()
-        except RuntimeError as error:
-            say(str(error), error=True)
-            return 1
+        else:
+            refuse_index_in_work_tree(args.db.expanduser())
+    except RuntimeError as error:
+        say(str(error), error=True)
+        return 1
     db_default = (args.db.expanduser() if args.db else DB_PATH)
     chat_db = args.chat_db.expanduser() if args.chat_db else None
     if args.doctor:

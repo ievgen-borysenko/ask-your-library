@@ -33,17 +33,19 @@ from .bookkey import split_read_query, unescape_marker
 from .config import LLM_BACKEND, QUESTION_DEADLINE_S, SUPPORTED_LANGS, TABLES
 from .graph import build_graph
 from .hints import config_docs
-from .home import scratch_dir
+from .home import WorkTreeRefusal, refuse_in_work_tree, scratch_dir
 from .i18n import set_lang, source_word, status_word, t
 from .library import mark_reported
-from .preflight import check_environment, exit_code
+from .preflight import EXIT_NOT_READY, check_environment, exit_code
 from .runner import RunResult, failed_result, history_entry, run_question
 from .sanitize import LINE_BREAK_RE, strip_control_chars
 
 EXIT_WORDS = {"exit", "quit", "q", "вихід"}
 # ASK_SCRATCH_DIR, else $AYL_HOME/scratch — absolute, the web chat's rule
 # (`home.scratch_dir`), and never a `.scratch/` in whatever directory the
-# command was typed in. Resolving it creates nothing, so `--help` stays clean.
+# command was typed in. Resolving it creates and checks nothing, so `--help`
+# stays clean; `main` refuses it inside a git work tree before the first
+# question is run (ADR-032).
 SCRATCH_DIR = scratch_dir()
 
 # Session totals live in the interface: the metrics event is always about one
@@ -305,6 +307,16 @@ def main(argv: list[str] | None = None, prog: str = "ask-library") -> None:
         if t("pf_no_cards", table=TABLES["cards"]) in notices:
             mark_reported(TABLES["cards"])
 
+    # The scratchpad of every question holds the passages it retrieved, word for
+    # word: refused inside a git work tree before the first one is written,
+    # like every other place the reader's text goes (ADR-032), in the same
+    # block and with the same status as a problem of the preflight.
+    try:
+        refuse_in_work_tree(SCRATCH_DIR, "scratch")
+    except WorkTreeRefusal as error:
+        say(t("pf_header"), error=True)
+        say(f"  - {error}", error=True)
+        raise SystemExit(EXIT_NOT_READY)
     graph = build_graph()
     # Said before the first run, while nothing has been asked of the model yet
     # (#137): on the local backend the first research answer takes minutes and

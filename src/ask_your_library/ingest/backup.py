@@ -31,6 +31,12 @@ index that was.
 
 What is NOT backed up: the scratchpads (`$AYL_HOME/scratch`, the passages as a
 model saw them, a per-run log by design) and `.env` (secrets; a backup is a second copy of them).
+
+**Where it may go.** A backup is a copy of the index, the full text of the
+reader's books, and a restore writes an index and a chat database: the backup
+destination, the restored index and the restored chat database are each refused
+inside a git work tree unless `AYL_ALLOW_WORK_TREE=1` (`home.refuse_in_work_tree`,
+ADR-032), before anything is created, moved or written.
 """
 import contextlib
 import hashlib
@@ -45,6 +51,7 @@ from pathlib import Path
 import lancedb
 
 from ..chat_db import SCHEMA_VERSION as CHAT_SCHEMA_VERSION
+from ..home import WorkTreeRefusal, refuse_in_work_tree
 from ..index_meta import (CARD_CHUNKER_VERSION, CHUNKER_VERSION, META_TABLE,
                           SCHEMA_VERSION)
 from ..paths import redact_paths
@@ -69,6 +76,15 @@ _HASH_BLOCK = 1 << 20
 
 class BackupError(Exception):
     """A problem the user can act on, reported as one line."""
+
+
+def _refuse_in_work_tree(path: Path, kind: str) -> None:
+    """`home.refuse_in_work_tree`, reported the way every other refusal here
+    is: a BackupError, one line, nothing touched."""
+    try:
+        refuse_in_work_tree(path, kind)
+    except WorkTreeRefusal as error:
+        raise BackupError(str(error)) from None
 
 
 def default_chat_db() -> Path:
@@ -248,6 +264,9 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
         raise BackupError(
             f"refusing to back up {db_path} into {dest}: that is inside the index itself, so the "
             f"copy would contain the copy. Name a directory outside it.")
+    # A backup is the index, copied: the same text, and the same rule about
+    # where it may be written (ADR-032). Checked before anything is created.
+    _refuse_in_work_tree(dest, "backup")
     stamp = now or time.strftime("%Y%m%d-%H%M%S")
     target = dest / stamp
     if target.exists():
@@ -411,6 +430,11 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
     source_index = backup_dir / INDEX_DIR
     if not source_index.is_dir():
         raise BackupError(f"refusing to restore {backup_dir}: it holds no {INDEX_DIR}/ directory")
+    # Both targets, before anything is moved aside or written (ADR-032): the
+    # index a restore writes, and the chat database when the backup holds one.
+    _refuse_in_work_tree(db_path, "index")
+    if (backup_dir / CHAT_DB_NAME).is_file():
+        _refuse_in_work_tree(Path(chat_db) if chat_db is not None else default_chat_db(), "chat")
     # `verify` reports these as problems and so has already refused above; this
     # is the belt for the case of a backup directory written by something else.
     _refuse_symlinks(source_index, "restore")

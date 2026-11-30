@@ -65,6 +65,7 @@ from ask_your_library.fake_backend import install_fake_backend
 install_fake_backend()
 
 from ask_your_library import nodes                                  # noqa: E402
+from ask_your_library.home import WorkTreeRefusal                   # noqa: E402
 from ask_your_library.chat_db import check_and_record                # noqa: E402
 from ask_your_library.graph import build_graph                      # noqa: E402
 from ask_your_library.i18n import (LANG, get_lang, set_lang, source_word,  # noqa: E402
@@ -150,6 +151,17 @@ SCRATCH_DIR = launcher.scratch_dir()
 # writes it, and two spellings of one rule disagreed the moment one of them
 # learnt to expand a `~`.
 CHAINLIT_DIR = launcher.chainlit_dir()
+# Both folders hold the reader's text — the chat database every question and
+# answer, the scratchpads the retrieved passages — so neither is written inside
+# a git work tree (ADR-032): checked here, before the folder is created, the
+# auth secret minted or the database opened, for a server started with
+# `chainlit run` directly as much as for one `ayl ui` prepared (which checked
+# the same two already). A refusal at import is a SystemExit with the sentence,
+# like the password and key gates below.
+try:
+    launcher.refuse_work_tree()
+except WorkTreeRefusal as _refusal:
+    raise SystemExit(str(_refusal)) from None
 if not os.environ.get("AYL_CHAINLIT_DIR") and launcher.legacy_chat_db() is not None:
     print(launcher.legacy_chat_db_notice(launcher.legacy_chat_db()), file=sys.stderr)
 CHAT_DB_PATH = CHAINLIT_DIR / "chat.db"

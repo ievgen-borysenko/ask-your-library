@@ -25,10 +25,12 @@ module name `conftest`, and a second one would take that name away from the
 suite's own (`tests/conftest.py`), which the rest of the tests import by it.
 """
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -179,7 +181,7 @@ class Server:
 
 
 @pytest.fixture
-def chainlit_server(tmp_path_factory) -> Server:
+def chainlit_server() -> Server:
     """The web chat on a free loopback port, started through
     `ask_your_library.ui.launcher` with the scripted backend and its own state
     directory as the Chainlit app root.
@@ -199,7 +201,12 @@ def chainlit_server(tmp_path_factory) -> Server:
     if not chainlit.exists():
         pytest.skip("the ui extra is not installed: uv sync --group dev --extra ui")
 
-    state = tmp_path_factory.mktemp("chainlit-server")
+    # The system temp dir, not pytest's --basetemp: CI passes a basetemp
+    # INSIDE the checkout (the failure screenshots are uploaded from there),
+    # and the web chat refuses to keep its chat database and scratchpads inside
+    # a git work tree (ADR-032). The state is the sink, so the state moves; the
+    # override is not set for a test of what a reader gets.
+    state = Path(tempfile.mkdtemp(prefix="ayl-ui-smoke-"))
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
     environment = {
@@ -277,6 +284,7 @@ def chainlit_server(tmp_path_factory) -> Server:
                 process.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        shutil.rmtree(state, ignore_errors=True)
 
 
 def open_page(browser, width: int, height: int):

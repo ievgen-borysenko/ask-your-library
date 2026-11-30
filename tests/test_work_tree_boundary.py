@@ -1,0 +1,739 @@
+"""The private-data boundary follows the content to every write sink (#200,
+ADR-032, amending ADR-026).
+
+Since 0.5.0 an index holds the reader's own books by default, and everything
+downstream of it carries their text. So every place this machine writes it is
+refused inside a git work tree — whatever decided the path: a default under
+AYL_HOME, a variable the reader set, a flag — and `AYL_ALLOW_WORK_TREE=1` is the
+one override, the same for every sink. Each sink below is shown twice: refused
+inside a work tree, and let through by the override, with the one line that
+says so.
+
+A work tree here is a folder with a `.git` directory (what
+`home.git_work_tree_of` looks for), or a `.git` FILE (a linked worktree or a
+submodule), or a real `git init`. Everything is under tmp_path, which is in no
+work tree; nothing is written into this checkout.
+"""
+import os
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ask_your_library import ayl, cli, config, home, init_cmd, preflight
+from ask_your_library.hints import command
+from ask_your_library.ingest import add_folder
+from ask_your_library.ingest.backup import BackupError, backup, restore
+from ask_your_library.ui import launcher
+from conftest import run_fresh
+from test_add_folder import PARA, fake_embedder, write  # noqa: F401
+from test_backup import built, chat_db, chat_rows  # noqa: F401
+
+OVERRIDE = "AYL_ALLOW_WORK_TREE"
+NOTE = f"note: {OVERRIDE}=1, so "
+
+
+def work_tree(where: Path, marker: str = "dir") -> Path:
+    """A folder git would call a work tree: a `.git` directory, or the `.git`
+    file a linked worktree or a submodule has."""
+    where.mkdir(parents=True, exist_ok=True)
+    if marker == "dir":
+        (where / ".git").mkdir()
+    else:
+        (where / ".git").write_text("gitdir: /somewhere/else/.git/worktrees/x\n",
+                                    encoding="utf-8")
+    return where
+
+
+@pytest.fixture(autouse=True)
+def fresh_announcements(monkeypatch):
+    """The override's line is said once per process and kind; each test is a
+    process of its own as far as that goes."""
+    monkeypatch.setattr(home, "_announced", set())
+
+
+@pytest.fixture
+def allow(monkeypatch):
+    """The override, set the way a reader sets it."""
+    monkeypatch.setenv(OVERRIDE, "1")
+
+
+def use_choice(monkeypatch, choice):
+    """What config would have decided at import, and a process that has not
+    confirmed it yet. Preflight holds its own import-time copy of DB_PATH for
+    the existence check; in a real process the two are the same path."""
+    monkeypatch.setattr(config, "DB_CHOICE", choice)
+    monkeypatch.setattr(config, "DB_PATH", choice.path)
+    monkeypatch.setattr(preflight, "DB_PATH", choice.path)
+    monkeypatch.setattr(config, "_db_confirmed", False)
+
+
+# --- the one check and its one override -------------------------------------
+
+@pytest.mark.parametrize("marker", ["dir", "file"])
+def test_the_check_refuses_a_git_dir_and_a_linked_worktree_file_and_the_override_passes(
+        tmp_path, monkeypatch, capsys, marker):
+    repo = work_tree(tmp_path / "repo", marker)
+    target = repo / "not" / "yet" / "there"
+    with pytest.raises(home.WorkTreeRefusal, match=f"inside the git work tree {repo.resolve()}"):
+        home.refuse_in_work_tree(target, "index")
+    assert not target.exists()
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert home.refuse_in_work_tree(target, "index") == target
+    assert NOTE in capsys.readouterr().err
+
+
+def test_a_real_git_repository_is_refused_and_the_override_passes(tmp_path, monkeypatch):
+    repo = tmp_path / "real"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    with pytest.raises(home.WorkTreeRefusal):
+        home.refuse_in_work_tree(repo / "index", "index")
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert home.refuse_in_work_tree(repo / "index", "index") == repo / "index"
+
+
+def test_a_symlink_outside_that_points_into_a_work_tree_is_refused(tmp_path, monkeypatch):
+    """Resolved before it is checked: a link from outside that lands in a
+    checkout is inside it, and the refusal says what it resolves to."""
+    repo = work_tree(tmp_path / "repo")
+    (repo / "inside").mkdir()
+    link = tmp_path / "outside-looking"
+    link.symlink_to(repo / "inside")
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        home.refuse_in_work_tree(link, "scratch")
+    assert str(refused.value).startswith(
+        f"{link} resolves to {(repo / 'inside').resolve()}, inside the git work tree "
+        f"{repo.resolve()}")
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert home.refuse_in_work_tree(link, "scratch") == link
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "0", "", "   ", "11", "1.0", "on"])
+def test_override_values_other_than_1_do_not_pass(tmp_path, monkeypatch, value):
+    """Exactly `1`: a value nobody meant as consent is never read as one."""
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setenv(OVERRIDE, value)
+    assert not home.work_tree_allowed()
+    with pytest.raises(home.WorkTreeRefusal):
+        home.refuse_in_work_tree(repo / "index", "index")
+
+
+@pytest.mark.parametrize("value", ["1", " 1", "1 ", "\t1\n"])
+def test_the_override_is_1_after_surrounding_whitespace_is_stripped(tmp_path, monkeypatch, value):
+    """A `.env` line keeps its trailing spaces; `1` with them is still `1`."""
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setenv(OVERRIDE, value)
+    assert home.refuse_in_work_tree(repo / "index", "index") == repo / "index"
+
+
+def test_the_override_is_read_per_call_not_at_import(tmp_path, monkeypatch):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setenv(OVERRIDE, "1")
+    home.refuse_in_work_tree(repo / "a", "index")
+    monkeypatch.delenv(OVERRIDE)
+    with pytest.raises(home.WorkTreeRefusal):
+        home.refuse_in_work_tree(repo / "a", "index")
+
+
+def test_every_refusal_names_the_override_and_the_smaller_way_out(tmp_path, monkeypatch):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    ways = {"index": "Set LIBRARY_DB_PATH to put the index somewhere else, or set AYL_HOME",
+            "scratch": "Set ASK_SCRATCH_DIR to put the scratchpads somewhere else, or set "
+                       "AYL_HOME",
+            "chat": "Set AYL_CHAINLIT_DIR to put the web chat's database",
+            "backup": "Name a backup directory outside any repository",
+            "cards": "Set AYL_HOME to a folder outside any repository",
+            "demo": "Set AYL_HOME to a folder outside any repository",
+            None: "Set AYL_HOME to a folder outside any repository"}
+    for kind, way in ways.items():
+        with pytest.raises(home.WorkTreeRefusal) as refused:
+            home.refuse_in_work_tree(repo / "ayl" / "x", kind)
+        message = str(refused.value)
+        assert way in message, (kind, message)
+        assert f"Or set {OVERRIDE}=1" in message, kind
+        assert "\n" not in message
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        home.refuse_in_work_tree(repo / "ayl" / "index", "index")
+    assert "`--db` names another index for one command" in str(refused.value)
+
+
+def test_the_override_line_is_printed_once_per_kind_and_names_path_tree_and_variable(
+        tmp_path, monkeypatch, capsys, allow):
+    repo = work_tree(tmp_path / "repo")
+    for _ in range(3):
+        home.refuse_in_work_tree(repo / "index", "index")
+    home.refuse_in_work_tree(repo / "scratch", "scratch")
+    home.refuse_in_work_tree(repo / "scratch", "scratch")
+    err = capsys.readouterr().err
+    assert err.count(NOTE) == 2
+    assert err.count("the index at") == 1 and err.count("the scratchpads at") == 1
+    assert f"{repo / 'index'}" in err and f"git work tree {repo.resolve()}" in err
+
+
+def test_nothing_is_said_outside_a_work_tree_even_with_the_override(tmp_path, capsys, allow):
+    home.refuse_in_work_tree(tmp_path / "clean" / "index", "index")
+    assert capsys.readouterr().err == ""
+
+
+def test_the_override_comes_through_config_env_like_every_other_setting(tmp_path):
+    """The usual precedence (ADR-027): here from `$AYL_HOME/config.env`, read
+    in a fresh process whose configured index is inside a work tree."""
+    repo = work_tree(tmp_path / "repo")
+    ayl_home = tmp_path / "ayl"
+    ayl_home.mkdir()
+    (ayl_home / "config.env").write_text(f"{OVERRIDE}=1\n", encoding="utf-8")
+    child = run_fresh("from ask_your_library import config\nconfig.confirm_db_path()\n"
+                      "print('confirmed')",
+                      AYL_HOME=str(ayl_home), LIBRARY_DB_PATH=str(repo / "index"))
+    assert child.stdout.strip() == "confirmed"
+    assert child.stderr.count(NOTE) == 1
+
+
+@pytest.mark.parametrize("argv", [["--help"], ["--version"], ["ask", "--help"],
+                                  ["add", "--help"], ["doctor", "--help"], ["backup", "--help"],
+                                  ["restore", "--help"], ["books", "--help"], ["ui", "--help"],
+                                  ["init", "--help"]])
+def test_the_override_line_is_never_said_at_help_or_import(tmp_path, argv):
+    """Nothing is checked at import, so `--help` and `--version` stay silent
+    even with every sink inside a work tree and the override set."""
+    repo = work_tree(tmp_path / "repo")
+    child = run_fresh(f"import sys\nfrom ask_your_library import ayl\nsys.exit(ayl.main({argv!r}))",
+                      check=False, cwd=repo, AYL_HOME=str(repo / "ayl"),
+                      LIBRARY_DB_PATH=str(repo / "index"), ASK_SCRATCH_DIR=str(repo / "pads"),
+                      AYL_CHAINLIT_DIR=str(repo / "chat" / ".chainlit"), **{OVERRIDE: "1"})
+    assert child.returncode == 0, child.stderr
+    assert child.stdout.strip()
+    assert NOTE not in child.stderr + child.stdout
+    assert "work tree" not in child.stderr
+
+
+# --- the index: clause 1 (LIBRARY_DB_PATH) ------------------------------------
+
+def test_index_clause_1_library_db_path_inside_a_work_tree_is_refused(tmp_path, monkeypatch):
+    repo = work_tree(tmp_path / "notes")
+    use_choice(monkeypatch, config.resolve_db_path(str(repo / "idx"), cwd=tmp_path,
+                                                   backend="ollama", home=tmp_path / "ayl"))
+    assert config.DB_CHOICE.clause == 1
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        config.confirm_db_path()
+    message = str(refused.value)
+    assert message.startswith(f"{repo / 'idx'} is inside the git work tree {repo.resolve()}")
+    assert "Set LIBRARY_DB_PATH to put the index somewhere else, outside any repository" in message
+    assert f"Or set {OVERRIDE}=1" in message
+    assert not (repo / "idx").exists()
+
+
+def test_index_clause_1_relative_library_db_path_is_resolved_before_it_is_judged(
+        tmp_path, monkeypatch):
+    """A relative LIBRARY_DB_PATH is the working directory's, and the working
+    directory a developer types in is usually a checkout."""
+    repo = work_tree(tmp_path / "checkout")
+    monkeypatch.chdir(repo)
+    use_choice(monkeypatch, config.resolve_db_path("data/lancedb", cwd=repo, backend="ollama",
+                                                   home=tmp_path / "ayl"))
+    with pytest.raises(home.WorkTreeRefusal, match="inside the git work tree"):
+        config.confirm_db_path()
+
+
+def test_index_clause_1_passes_with_the_override(tmp_path, monkeypatch, capsys, allow):
+    repo = work_tree(tmp_path / "notes")
+    use_choice(monkeypatch, config.DbPathChoice(repo / "idx", 1, "named"))
+    assert config.confirm_db_path() == repo / "idx"
+    assert config.confirm_db_path() == repo / "idx"
+    err = capsys.readouterr().err
+    assert err.count(NOTE + "the index at") == 1
+
+
+def test_index_clause_1_is_a_preflight_problem_for_a_read_command(tmp_path, monkeypatch):
+    """`ayl ask`, `doctor` and `books` only READ the index, and are refused
+    by the same rule: the index is already one `git add` from a commit."""
+    repo = work_tree(tmp_path / "notes")
+    use_choice(monkeypatch, config.DbPathChoice(repo / "idx", 1, "named"))
+    problems = preflight.check_environment(index_only=True)
+    assert problems.kinds == ["index_in_checkout"]
+    assert preflight.exit_code(problems) == preflight.EXIT_NOT_READY
+    monkeypatch.setenv(OVERRIDE, "1")
+    monkeypatch.setattr(config, "_db_confirmed", False)
+    assert preflight.check_environment(index_only=True).kinds == ["no_db"]
+
+
+def test_index_clause_1_ayl_books_exits_1_with_the_refusal(tmp_path, monkeypatch, capsys):
+    repo = work_tree(tmp_path / "notes")
+    use_choice(monkeypatch, config.DbPathChoice(repo / "idx", 1, "named"))
+    assert ayl.main(["books"]) == preflight.EXIT_NOT_READY
+    assert "Set LIBRARY_DB_PATH" in capsys.readouterr().err
+
+
+# --- the index: --db ----------------------------------------------------------
+
+def test_index_named_with_db_on_ayl_add_is_refused(tmp_path, capsys, fake_embedder):  # noqa: F811
+    repo = work_tree(tmp_path / "notes")
+    books = tmp_path / "books"
+    write(books, "The Green Ledger - A. Keeper.txt", PARA * 4)
+    assert ayl.main(["add", str(books), "--db", str(repo / "idx")]) == 1
+    err = capsys.readouterr().err
+    assert f"{repo / 'idx'} is inside the git work tree" in err and OVERRIDE in err
+    assert not (repo / "idx").exists()
+
+
+def test_index_named_with_db_on_ayl_add_passes_with_the_override(
+        tmp_path, capsys, allow, fake_embedder):  # noqa: F811
+    repo = work_tree(tmp_path / "notes")
+    books = tmp_path / "books"
+    write(books, "The Green Ledger - A. Keeper.txt", PARA * 4)
+    assert ayl.main(["add", str(books), "--db", str(repo / "idx")]) == 0
+    assert (repo / "idx" / "transcripts_ollama.lance").is_dir()
+    assert capsys.readouterr().err.count(NOTE + "the index at") == 1
+
+
+def test_index_named_with_db_is_refused_for_every_verb_that_opens_it(built, tmp_path,  # noqa: F811
+                                                                     capsys):
+    """`doctor` reads it, `backup` reads and recovers it, `restore` writes it:
+    the rule follows the index whatever command opens it."""
+    repo = work_tree(tmp_path / "notes")
+    for argv in (["--doctor"], ["--backup", str(tmp_path / "backups")],
+                 ["--restore", str(tmp_path / "nowhere")]):
+        assert add_folder.main([*argv, "--db", str(repo / "idx")]) == 1, argv
+        assert "inside the git work tree" in capsys.readouterr().err
+    assert not (tmp_path / "backups").exists()
+
+
+def test_index_named_with_db_on_ayl_doctor_is_a_preflight_problem(tmp_path, monkeypatch, capsys):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setattr(ayl, "check_environment",
+                        lambda index_only=False, db_path=None, backend=None:
+                        preflight.check_environment(index_only=True, db_path=db_path,
+                                                    backend=backend))
+    ledger = []
+    monkeypatch.setattr(add_folder, "main", lambda argv=None, prog=None: ledger.append(argv) or 0)
+    assert ayl.main(["doctor", "--db", str(repo / "idx")]) == preflight.EXIT_NOT_READY
+    captured = capsys.readouterr()
+    assert (captured.out + captured.err).count("inside the git work tree") == 1
+    assert ledger == [], "the index half is not run over a refused index"
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert preflight.check_environment(index_only=True, db_path=repo / "idx").kinds == ["no_db"]
+
+
+# --- the index: clause 2 (the old default in the working directory) ----------
+
+def legacy_index(where: Path, backend: str = "ollama") -> Path:
+    (where / "data" / "lancedb" / f"transcripts_{backend}.lance").mkdir(parents=True)
+    return where / "data" / "lancedb"
+
+
+def test_index_clause_2_legacy_index_inside_a_work_tree_is_refused_with_the_move(
+        tmp_path, monkeypatch):
+    """The old default was relative, so an index there sits in the checkout it
+    was built in. Refused, and the refusal carries the move as commands — with
+    the override on the one backup that has to read it out."""
+    repo = work_tree(tmp_path / "checkout")
+    old = legacy_index(repo)
+    monkeypatch.setattr(config, "AYL_HOME", tmp_path / "ayl")
+    choice = config.resolve_db_path("", cwd=repo, backend="ollama", home=tmp_path / "ayl")
+    assert choice.clause == 2
+    use_choice(monkeypatch, choice)
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        config.confirm_db_path()
+    message = str(refused.value)
+    index = shlex.quote(str((tmp_path / "ayl").resolve() / "index"))
+    assert message.startswith(f"{old} is inside the git work tree {repo.resolve()}")
+    assert f"`{OVERRIDE}=1 {command('ayl backup <dir>')}`" in message
+    assert f"`{command('ayl restore <dir>/<timestamp>')} --db {index} --chat-db " in message
+    assert "move data/lancedb out of this directory" in message
+    assert f"Or set {OVERRIDE}=1" in message
+
+
+def test_index_clause_2_passes_with_the_override_and_still_says_the_notice(
+        tmp_path, monkeypatch, capsys, allow):
+    repo = work_tree(tmp_path / "checkout")
+    legacy_index(repo)
+    monkeypatch.setattr(config, "AYL_HOME", tmp_path / "ayl")
+    use_choice(monkeypatch, config.resolve_db_path("", cwd=repo, backend="ollama",
+                                                   home=tmp_path / "ayl"))
+    config.confirm_db_path()
+    err = capsys.readouterr().err
+    assert err.count(NOTE) == 1
+    assert "note: reading the index at" in err
+    # inside a work tree, keeping it where it is is the override, not the
+    # variable — a LIBRARY_DB_PATH naming it would be refused just the same
+    assert f"or set {OVERRIDE}=1 to keep the index where it is" in err
+    assert "LIBRARY_DB_PATH=" not in err
+
+
+def test_index_clause_2_outside_a_work_tree_is_read_with_the_notice_as_before(
+        tmp_path, monkeypatch, capsys):
+    old = legacy_index(tmp_path / "plain")
+    use_choice(monkeypatch, config.resolve_db_path("", cwd=tmp_path / "plain", backend="ollama",
+                                                   home=tmp_path / "ayl"))
+    config.confirm_db_path()
+    err = capsys.readouterr().err
+    assert "note: reading the index at" in err and f"LIBRARY_DB_PATH={old}" in err
+    assert f"`{command('ayl backup <dir>')}`" in err and OVERRIDE not in err
+
+
+# --- the index: clause 3 (the default under AYL_HOME) -------------------------
+
+def test_index_clause_3_default_inside_a_work_tree_passes_with_the_override(
+        tmp_path, monkeypatch, capsys, allow):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    use_choice(monkeypatch, config.resolve_db_path("", cwd=tmp_path, backend="ollama",
+                                                   home=repo / "ayl"))
+    assert config.confirm_db_path() == (repo / "ayl").resolve() / "index"
+    assert capsys.readouterr().err.count(NOTE) == 1
+
+
+# --- restore: the target index and the target chat database ------------------
+
+def test_restore_target_index_inside_a_work_tree_is_refused_before_anything_moves(
+        built, tmp_path, monkeypatch):  # noqa: F811
+    taken = backup(tmp_path / "db", tmp_path / "backups")
+    repo = work_tree(tmp_path / "notes")
+    with pytest.raises(BackupError, match="inside the git work tree"):
+        restore(taken, repo / "idx", chat_db=tmp_path / "chat" / "chat.db")
+    assert not (repo / "idx").exists() and not (tmp_path / "chat").exists()
+    assert sorted(path.name for path in repo.iterdir()) == [".git"]
+
+
+def test_restore_target_index_passes_with_the_override(built, tmp_path, capsys,  # noqa: F811
+                                                       allow):
+    taken = backup(tmp_path / "db", tmp_path / "backups")
+    repo = work_tree(tmp_path / "notes")
+    restore(taken, repo / "idx")
+    assert (repo / "idx" / "transcripts_ollama.lance").is_dir()
+    assert capsys.readouterr().err.count(NOTE + "the index at") == 1
+
+
+def test_restore_target_chat_db_named_with_chat_db_inside_a_work_tree_is_refused(
+        built, tmp_path):  # noqa: F811
+    taken = backup(tmp_path / "db", tmp_path / "backups", chat_db=chat_db(tmp_path))
+    repo = work_tree(tmp_path / "notes")
+    with pytest.raises(BackupError) as refused:
+        restore(taken, tmp_path / "restored", chat_db=repo / ".chainlit" / "chat.db")
+    assert "Set AYL_CHAINLIT_DIR" in str(refused.value)
+    assert "`--chat-db` names another chat database" in str(refused.value)
+    assert not (tmp_path / "restored").exists(), "refused before the index was written"
+    assert not (repo / ".chainlit").exists()
+
+
+def test_restore_target_chat_db_by_default_inside_a_work_tree_is_refused_through_the_cli(
+        built, tmp_path, monkeypatch, capsys):  # noqa: F811
+    taken = backup(tmp_path / "db", tmp_path / "backups", chat_db=chat_db(tmp_path))
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(repo / "ui" / ".chainlit"))
+    assert ayl.main(["restore", str(taken), "--db", str(tmp_path / "restored")]) == 1
+    assert "inside the git work tree" in capsys.readouterr().err
+    assert not (tmp_path / "restored").exists()
+
+
+def test_restore_target_chat_db_passes_with_the_override(built, tmp_path, capsys,  # noqa: F811
+                                                         allow):
+    taken = backup(tmp_path / "db", tmp_path / "backups",
+                   chat_db=chat_db(tmp_path, rows=("keep me",)))
+    repo = work_tree(tmp_path / "notes")
+    restore(taken, tmp_path / "restored", chat_db=repo / ".chainlit" / "chat.db")
+    assert chat_rows(repo / ".chainlit" / "chat.db") == ["keep me"]
+    assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
+
+
+def test_a_backup_without_a_chat_db_does_not_judge_the_chat_target(built, tmp_path,  # noqa: F811
+                                                                   monkeypatch):
+    """Nothing is written to the chat database's place when the backup holds
+    none, so a folder there inside a work tree is not this restore's concern."""
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "no-chat-here"))
+    taken = backup(tmp_path / "db", tmp_path / "backups")
+    assert not (taken / "chat.db").exists()
+    repo = work_tree(tmp_path / "notes")
+    restore(taken, tmp_path / "restored", chat_db=repo / ".chainlit" / "chat.db")
+    assert (tmp_path / "restored").is_dir() and not (repo / ".chainlit").exists()
+
+
+# --- backup: the destination -------------------------------------------------
+
+def test_backup_destination_inside_a_work_tree_is_refused_before_anything_is_written(
+        built, tmp_path, capsys):  # noqa: F811
+    repo = work_tree(tmp_path / "notes")
+    with pytest.raises(BackupError) as refused:
+        backup(tmp_path / "db", repo / "backups")
+    assert "Name a backup directory outside any repository" in str(refused.value)
+    assert not (repo / "backups").exists()
+    assert ayl.main(["backup", str(repo / "backups"), "--db", str(tmp_path / "db")]) == 1
+    assert "inside the git work tree" in capsys.readouterr().err
+    assert not (repo / "backups").exists()
+
+
+def test_backup_destination_passes_with_the_override(built, tmp_path, capsys,  # noqa: F811
+                                                     allow):
+    repo = work_tree(tmp_path / "notes")
+    taken = backup(tmp_path / "db", repo / "backups")
+    assert (taken / "MANIFEST.json").is_file()
+    assert capsys.readouterr().err.count(NOTE + "a backup at") == 1
+
+
+def test_the_way_out_of_a_work_tree_is_one_backup_with_the_override_then_a_restore(
+        built, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """The move the upgrade page gives a 0.5.x index inside a work tree: the
+    override on the backup that reads it out, then a restore outside, which
+    needs none."""
+    repo = work_tree(tmp_path / "notes")
+    (tmp_path / "db").rename(repo / "idx")
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert ayl.main(["backup", str(tmp_path / "backups"), "--db", str(repo / "idx")]) == 0
+    monkeypatch.delenv(OVERRIDE)
+    taken = next((tmp_path / "backups").iterdir())
+    assert ayl.main(["restore", str(taken), "--db", str(tmp_path / "home" / "index")]) == 0
+    assert (tmp_path / "home" / "index" / "transcripts_ollama.lance").is_dir()
+
+
+# --- the scratchpads ----------------------------------------------------------
+
+@pytest.fixture
+def a_cli_that_would_run(monkeypatch):
+    """A preflight that passes and a graph that records being built: the
+    scratchpad check is what stands between them."""
+    built_graphs = []
+    monkeypatch.setattr(cli, "check_environment", lambda: preflight.PreflightResult([]))
+    monkeypatch.setattr(cli, "build_graph", lambda: built_graphs.append("graph") or "graph")
+    monkeypatch.setattr(cli, "_run", lambda *a, **k: pytest.fail("no question runs here"))
+    monkeypatch.setattr("builtins.input", lambda _prompt: (_ for _ in ()).throw(EOFError))
+    return built_graphs
+
+
+def test_scratch_named_with_ask_scratch_dir_inside_a_work_tree_is_refused_by_the_cli(
+        tmp_path, monkeypatch, capsys, a_cli_that_would_run):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str(repo / "pads"))
+    monkeypatch.setattr(cli, "SCRATCH_DIR", home.scratch_dir())
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([])
+    assert stopped.value.code == preflight.EXIT_NOT_READY
+    err = capsys.readouterr().err
+    assert "Set ASK_SCRATCH_DIR to put the scratchpads somewhere else" in err
+    assert a_cli_that_would_run == [], "refused before the graph was built"
+    assert not (repo / "pads").exists()
+
+
+def test_scratch_by_default_under_an_ayl_home_inside_a_work_tree_is_refused_by_the_cli(
+        tmp_path, monkeypatch, capsys, a_cli_that_would_run):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.delenv("ASK_SCRATCH_DIR", raising=False)
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    monkeypatch.setattr(cli, "SCRATCH_DIR", home.scratch_dir())
+    with pytest.raises(SystemExit):
+        cli.main(["a question"])
+    err = capsys.readouterr().err
+    assert f"AYL_HOME resolves to {(repo / 'ayl').resolve()}" in err
+    assert "Set ASK_SCRATCH_DIR to put the scratchpads somewhere else, or set AYL_HOME" in err
+
+
+def test_scratch_passes_with_the_override(tmp_path, monkeypatch, capsys, a_cli_that_would_run,
+                                          allow):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setattr(cli, "SCRATCH_DIR", repo / "pads")
+    assert cli.main([]) is None
+    assert a_cli_that_would_run == ["graph"]
+    assert capsys.readouterr().err.count(NOTE + "the scratchpads at") == 1
+
+
+def test_scratch_of_the_web_chat_inside_a_work_tree_is_refused_before_anything_is_written(
+        tmp_path, monkeypatch):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "chat" / ".chainlit"))
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str(repo / "pads"))
+    with pytest.raises(home.WorkTreeRefusal, match="ASK_SCRATCH_DIR"):
+        launcher.prepare("127.0.0.1", 8000)
+    assert not (tmp_path / "chat").exists()
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert launcher.prepare("127.0.0.1", 8000) == (tmp_path / "chat").resolve()
+
+
+# --- the web chat's database and auth secret ---------------------------------
+
+def test_chat_db_named_with_ayl_chainlit_dir_inside_a_work_tree_is_refused(tmp_path,
+                                                                           monkeypatch):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(repo / "ui" / ".chainlit"))
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        launcher.prepare("127.0.0.1", 8000)
+    assert "Set AYL_CHAINLIT_DIR to put the web chat's database and auth secret somewhere " \
+           "else" in str(refused.value)
+    assert not (repo / "ui").exists(), "no config, no translation, nothing written"
+
+
+def test_chat_db_by_default_under_an_ayl_home_inside_a_work_tree_is_refused(tmp_path,
+                                                                           monkeypatch):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.delenv("AYL_CHAINLIT_DIR", raising=False)
+    monkeypatch.setattr(launcher, "REPO_ROOT", "")
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        launcher.prepare("127.0.0.1", 8000)
+    assert str(refused.value).startswith(f"AYL_HOME resolves to {(repo / 'ayl').resolve()}")
+    assert not (repo / "ayl").exists()
+
+
+def test_chat_db_left_in_a_checkout_by_an_older_version_is_refused_with_its_move(
+        tmp_path, monkeypatch):
+    checkout = work_tree(tmp_path / "clone")
+    (checkout / ".chainlit").mkdir()
+    (checkout / ".chainlit" / "chat.db").write_bytes(b"")
+    monkeypatch.delenv("AYL_CHAINLIT_DIR", raising=False)
+    monkeypatch.setattr(launcher, "REPO_ROOT", str(checkout))
+    monkeypatch.setattr(config, "AYL_HOME", tmp_path / "ayl")
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        launcher.prepare("127.0.0.1", 8000)
+    message = str(refused.value)
+    new = (tmp_path / "ayl").resolve() / "ui" / ".chainlit"
+    assert message.startswith(f"{(checkout / '.chainlit').resolve()} is inside the git work tree")
+    assert "the checkout's .chainlit/chat.db" in message
+    assert f"into {shlex.quote(str(new))}" in message
+    assert not (tmp_path / "ayl").exists()
+
+
+def test_chat_db_left_in_a_checkout_passes_with_the_override_and_says_how_to_keep_it(
+        tmp_path, monkeypatch, capsys, allow):
+    checkout = work_tree(tmp_path / "clone")
+    (checkout / ".chainlit").mkdir()
+    (checkout / ".chainlit" / "chat.db").write_bytes(b"")
+    monkeypatch.delenv("AYL_CHAINLIT_DIR", raising=False)
+    monkeypatch.setattr(launcher, "REPO_ROOT", str(checkout))
+    monkeypatch.setattr(config, "AYL_HOME", tmp_path / "ayl")
+    launcher.refuse_work_tree()
+    assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
+    notice = launcher.legacy_chat_db_notice(checkout / ".chainlit" / "chat.db")
+    assert f"or set {OVERRIDE}=1 to keep it where it is" in notice
+    assert "AYL_CHAINLIT_DIR=" not in notice
+
+
+def test_chat_db_passes_with_the_override(tmp_path, monkeypatch, capsys, allow):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(repo / "ui" / ".chainlit"))
+    root = launcher.prepare("127.0.0.1", 8000)
+    assert (root / ".chainlit" / "config.toml").is_file()
+    assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
+
+
+def test_ayl_ui_refuses_in_one_line_before_the_server_starts(tmp_path, monkeypatch, capsys):
+    repo = work_tree(tmp_path / "notes")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(repo / "ui" / ".chainlit"))
+    monkeypatch.setattr(launcher, "start", lambda *a, **k: pytest.fail("the server was started"))
+    assert ayl.main(["ui"]) == 1
+    err = capsys.readouterr().err
+    assert "inside the git work tree" in err and "Traceback" not in err
+
+
+# --- the demo library and its cache --------------------------------------------
+
+@pytest.mark.parametrize("where", [init_cmd.demo_path, init_cmd.demo_cache])
+def test_demo_index_and_cache_inside_a_work_tree_are_refused_and_pass_with_the_override(
+        tmp_path, monkeypatch, capsys, where):
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    with pytest.raises(home.WorkTreeRefusal, match="Set AYL_HOME to a folder outside"):
+        where()
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert where().parent == (repo / "ayl").resolve() / "demo"
+    assert capsys.readouterr().err.count(NOTE + "the demo library at") == 1
+
+
+# --- write_private: config.env, the local cards --------------------------------
+
+def test_write_private_inside_a_work_tree_is_refused_and_passes_with_the_override(
+        tmp_path, monkeypatch, capsys):
+    repo = work_tree(tmp_path / "repo")
+    folder = repo / "ayl"
+    folder.mkdir()
+    with pytest.raises(home.WorkTreeRefusal):
+        home.write_private(folder / "config.env", "X=1\n")
+    assert list(folder.iterdir()) == []
+    monkeypatch.setenv(OVERRIDE, "1")
+    home.write_private(folder / "config.env", "X=1\n")
+    assert (folder / "config.env").read_text(encoding="utf-8") == "X=1\n"
+    assert capsys.readouterr().err.count(NOTE) == 1
+
+
+def test_write_private_re_check_honours_the_override_the_same_way(tmp_path, monkeypatch):
+    """The folder turns into a work tree between the write and the rename:
+    refused without the override, let through with it."""
+    folder = tmp_path / "ayl"
+    folder.mkdir()
+
+    def becomes_a_work_tree(path):
+        (path.parent / ".git").mkdir(exist_ok=True)
+    monkeypatch.setattr(home, "_before_replace", becomes_a_work_tree)
+    with pytest.raises(RuntimeError, match="changed while"):
+        home.write_private(folder / "card.md", "text\n")
+    assert sorted(p.name for p in folder.iterdir()) == [".git"]
+    (folder / ".git").rmdir()
+    monkeypatch.setenv(OVERRIDE, "1")
+    home.write_private(folder / "card.md", "text\n")
+    assert (folder / "card.md").read_text(encoding="utf-8") == "text\n"
+
+
+def test_a_symlinked_file_is_refused_whatever_the_override_says(tmp_path, monkeypatch, allow):
+    repo = work_tree(tmp_path / "repo")
+    folder = tmp_path / "ayl"
+    folder.mkdir()
+    (folder / "card.md").symlink_to(repo / "card.md")
+    with pytest.raises(RuntimeError, match="symlink"):
+        home.private_file(folder / "card.md")
+    with pytest.raises(RuntimeError, match="symlink"):
+        home.write_private(folder / "card.md", "leak\n")
+    assert not (repo / "card.md").exists()
+
+
+def test_config_env_of_ayl_init_inside_a_work_tree_passes_with_the_override(
+        tmp_path, monkeypatch, capsys):
+    """`ayl init` step 4 writes `$AYL_HOME/config.env` through `write_private`."""
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    with pytest.raises(home.WorkTreeRefusal):
+        home.private_dir()
+    monkeypatch.setenv(OVERRIDE, "1")
+    home.private_dir().mkdir(parents=True)
+    home.write_private(home.ayl_home() / "config.env", "LLM_BACKEND=ollama\n")
+    assert (repo / "ayl" / "config.env").is_file()
+
+
+def test_local_cards_inside_a_work_tree_are_refused_and_pass_with_the_override(
+        tmp_path, monkeypatch, capsys):
+    """The engineer's shelf's local cards (`scripts/fetch_tech_shelf.py`) go
+    through the same check and the same override — no second rule of their
+    own that would ignore it."""
+    shelf = _load_shelf()
+    work = {"id": "demo-work", "cards": "local"}
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
+    with pytest.raises(home.WorkTreeRefusal):
+        shelf.local_cards_dir()
+    with pytest.raises(home.WorkTreeRefusal):
+        shelf.card_path(work)
+    monkeypatch.setenv(OVERRIDE, "1")
+    path = shelf.card_path(work)
+    assert path == (repo / "ayl").resolve() / "cards" / "tech" / "demo-work.md"
+    path.parent.mkdir(parents=True)
+    shelf.write_card(work, path, "# card\n")
+    assert path.read_text(encoding="utf-8") == "# card\n"
+    assert capsys.readouterr().err.count(NOTE + "the local cards at") == 1
+
+
+def _load_shelf():
+    """The script, loaded the way tests/test_tech_shelf.py loads it."""
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "fetch_tech_shelf.py"
+    spec = importlib.util.spec_from_file_location("fetch_tech_shelf_boundary", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# --- nothing here may reach the developer's own setup --------------------------
+
+def test_the_suite_runs_without_the_override():
+    """conftest pins it blank, so a developer who exported it still sees every
+    refusal above proven rather than overridden."""
+    assert os.environ.get(OVERRIDE) == ""
+    assert not home.work_tree_allowed()

@@ -4,8 +4,10 @@ What is never shared is written there and nowhere inside a repository —
 `.gitignore` is not a boundary — so the guard is a check on the resolved path,
 tested here against a git directory, a linked worktree's `.git` file, a folder
 that does not exist yet and a symlink that points into a checkout — for the
-local cards and, since ADR-026, for the default index, whose refusal names the
-variable that puts it elsewhere.
+local cards and the default index, whose refusal names the variable that puts
+it elsewhere. Since ADR-032 the same check guards every write sink whatever
+decided its path, with AYL_ALLOW_WORK_TREE=1 as the one override; those tests,
+one per sink, are in tests/test_work_tree_boundary.py.
 """
 import os
 import subprocess

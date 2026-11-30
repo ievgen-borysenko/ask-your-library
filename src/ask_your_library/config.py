@@ -98,9 +98,10 @@ if PROJECT_ENV is not None:
 # machine builds for the reader. The index defaults to $AYL_HOME/index (below),
 # the scratchpads to $AYL_HOME/scratch and the web chat's state to $AYL_HOME/ui
 # (`ask_your_library.home`), the engineer's shelf's local cards live in
-# $AYL_HOME/cards/tech, and the private shelf of the reader's own books will.
-# `ask_your_library.home` refuses to write what may never be shared there when
-# it resolves inside a git work tree — .gitignore is not a boundary.
+# $AYL_HOME/cards/tech, and the reader's own books are the index. Every one of
+# them is refused inside a git work tree, wherever its path came from, unless
+# AYL_ALLOW_WORK_TREE=1 (`ask_your_library.home`, ADR-032) — .gitignore is not
+# a boundary.
 # Blank or whitespace-only means the default, as for LIBRARY_DB_PATH below: a
 # folder named " " in the working directory is nobody's home.
 _ayl_home = os.environ.get("AYL_HOME") or ""
@@ -184,10 +185,13 @@ def resolve_db_path(named: str | None = None, cwd: Path | None = None,
                     backend: str | None = None, home: Path | None = None) -> DbPathChoice:
     """The three-clause rule, in order. Pure: it reads, and prints and creates
     nothing, so it can run at import — `--help` and `--version` included.
+    Which path it picks says nothing about whether that path may be used: the
+    git-work-tree refusal applies to the index whatever clause chose it, and
+    is `confirm_db_path`'s, at the first use (ADR-032).
 
-    1. `LIBRARY_DB_PATH` set (and not blank) -> that path, always, as written:
-       no `AYL_HOME`, no git-work-tree check, no notice. The developer's and
-       CI's escape hatch, and every test's (tests/conftest.py pins it).
+    1. `LIBRARY_DB_PATH` set (and not blank) -> that path, as written: no
+       `AYL_HOME`, no notice. The developer's and CI's way to name an index,
+       and every test's (tests/conftest.py pins it outside any checkout).
     2. Unset, and `<cwd>/data/lancedb` holds a `transcripts_<backend>` table ->
        that index, where it is. A `data/lancedb` without that table is not an
        index this configuration could answer from, and does not count.
@@ -218,29 +222,49 @@ def resolve_db_path(named: str | None = None, cwd: Path | None = None,
                                     f"under AYL_HOME")
 
 
-def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
-    """The one line a clause-2 process prints: the new default, the path being
-    read, and the move, as commands. The move names both targets, the index
-    and the chat database, so it lands in the same place whichever of the two
-    is still at its old default — and it says to move the checkout's chat.db
-    away too, because while that file is there the web chat keeps reading it
-    and never the restored copy (`ui.launcher.chainlit_dir`).
+def legacy_db_move(choice: DbPathChoice, home: Path | None = None) -> str:
+    """The move of a clause-2 index, as commands: back it up, restore it to the
+    default, move the old folder away. The restore names both targets, the
+    index and the chat database, so it lands in the same place whichever of
+    the two is still at its old default — and it says to move the checkout's
+    chat.db away too, because while that file is there the web chat keeps
+    reading it and never the restored copy (`ui.launcher.chainlit_dir`).
+
+    The old index is usually inside the checkout it was built in, and then
+    `ayl backup` refuses to open it like every other command (ADR-032): the
+    backup line carries `AYL_ALLOW_WORK_TREE=1` for that one command, which
+    is what lets the copy out.
 
     Every path that lands in a command or an assignment is shell-quoted: the
     reader copies these lines into a terminal, and an `AYL_HOME` with a space
     in it would split the argument, one with a `$` or a backtick would run."""
+    from .home import ALLOW_WORK_TREE, git_work_tree_of      # home imports this module
     base = Path(AYL_HOME if home is None else home).expanduser().resolve()
     index, chat = shlex.quote(str(base / "index")), shlex.quote(str(base / "ui" / ".chainlit" /
                                                                   "chat.db"))
-    return (f"note: reading the index at {choice.path}, the old default. The default is now "
-            f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
-            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. To move "
-            f"it: `{command('ayl backup <dir>')}`, then "
+    allow = f"{ALLOW_WORK_TREE}=1 " if git_work_tree_of(choice.path) is not None else ""
+    return (f"To move it: `{allow}{command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
             f"--chat-db {chat}`, then move "
             f"{LEGACY_DB_PATH} out of this directory, and the checkout's .chainlit/chat.db "
-            f"(with its -wal/-shm) if there is one; or set "
-            f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))} to keep the index where it is.")
+            f"(with its -wal/-shm) if there is one")
+
+
+def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
+    """The one line a clause-2 process prints: the new default, the path being
+    read, and the move, as commands (`legacy_db_move`). Printed only when the
+    index may be read at all — outside any git work tree, or inside one with
+    `AYL_ALLOW_WORK_TREE=1` — so the way to keep it where it is is the
+    variable that names it in the first case and the override in the second
+    (a `LIBRARY_DB_PATH` naming a folder inside a work tree is refused too)."""
+    from .home import ALLOW_WORK_TREE, git_work_tree_of      # home imports this module
+    base = Path(AYL_HOME if home is None else home).expanduser().resolve()
+    keep = (f"{ALLOW_WORK_TREE}=1" if git_work_tree_of(choice.path) is not None
+            else f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))}")
+    return (f"note: reading the index at {choice.path}, the old default. The default is now "
+            f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
+            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. "
+            f"{legacy_db_move(choice, home)}; or set {keep} to keep the index where it is.")
 
 
 DB_CHOICE = resolve_db_path()
@@ -271,26 +295,47 @@ def db_path_persists(choice: DbPathChoice | None = None) -> bool:
 _db_confirmed = False
 
 
+def refuse_index_in_work_tree(path: Path, choice: DbPathChoice | None = None) -> Path:
+    """`path`, refused (`home.WorkTreeRefusal`, a RuntimeError) when it lies
+    inside a git work tree and `AYL_ALLOW_WORK_TREE` is not `1` — whatever
+    decided the path: clause 1, 2 or 3 of `resolve_db_path`, or a `--db`
+    (ADR-032). The index holds the full text of the books it was built from,
+    and since 0.5.0 those are the reader's own by default; what may never be
+    committed is the content, so the rule follows it to every path setting.
+
+    `choice`, when the path is the configured index, adds the move to a
+    clause-2 refusal: an index at the old default sits in the checkout it was
+    built in, and the reader is told how to get it out (`legacy_db_move`)."""
+    from .home import WorkTreeRefusal, refuse_in_work_tree      # home imports this module
+    try:
+        return refuse_in_work_tree(path, "index")
+    except WorkTreeRefusal as error:
+        if choice is None or choice.clause != 2:
+            raise
+        raise WorkTreeRefusal(f"{error} It is the old default, {LEGACY_DB_PATH}, read from the "
+                              f"working directory. {legacy_db_move(choice)}.") from None
+
+
 def confirm_db_path() -> Path:
     """Called where a command is about to use the configured index — never at
     import, so `--help` and `--version` stay silent. Once per process:
 
-    - clause 2 prints the notice (stderr, once);
-    - clause 3 checks `DB_PATH` itself — the path resolved at import, the one
-      that will be opened, not `AYL_HOME` read again — and refuses it inside a
-      git work tree, naming LIBRARY_DB_PATH as the way out (RuntimeError).
-      The index holds the full text of the books it was built from, and the
-      reader's own books are what may never be committed.
+    - every clause checks `DB_PATH` itself — the path resolved at import, the
+      one that will be opened, not `AYL_HOME` read again — and refuses it
+      inside a git work tree (`refuse_index_in_work_tree`), naming
+      LIBRARY_DB_PATH and AYL_ALLOW_WORK_TREE as the ways out (RuntimeError).
+      Read commands are refused as well as writes: an index inside a checkout
+      is already one `git add` from a commit, and a reader who only ever asks
+      would otherwise never hear about it;
+    - clause 2 then prints the notice (stderr, once).
 
-    Clause 1 is obeyed without a word. Returns `DB_PATH`."""
+    Returns `DB_PATH`."""
     global _db_confirmed
     if _db_confirmed:
         return DB_PATH
+    refuse_index_in_work_tree(DB_PATH, DB_CHOICE)
     if DB_CHOICE.clause == 2:
         print(legacy_db_notice(DB_CHOICE), file=sys.stderr)
-    elif DB_CHOICE.clause == 3:
-        from .home import refuse_in_work_tree      # home imports this module
-        refuse_in_work_tree(DB_PATH, "index")
     _db_confirmed = True
     return DB_PATH
 

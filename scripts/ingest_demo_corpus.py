@@ -1025,8 +1025,9 @@ def main(argv: list[str] | None = None) -> None:
                          "LIBRARY_DB_PATH)")
     args = ap.parse_args(argv)
     try:
-        # The old-default notice, or the refusal of a default index inside a
-        # git work tree (ADR-026): after parsing, so --help says nothing.
+        # The old-default notice, or the refusal of an index inside a git work
+        # tree, whatever chose its path (ADR-032): after parsing, so --help
+        # says nothing.
         confirm_db_path()
     except RuntimeError as error:
         raise SystemExit(str(error)) from None

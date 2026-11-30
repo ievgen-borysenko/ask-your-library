@@ -28,7 +28,8 @@ import requests
 from requests import HTTPError, RequestException
 
 from .config import (DB_PATH, EMBED_BACKEND, LLM_BACKEND, OLLAMA_EMBED_MODEL, OLLAMA_LLM_MODEL, OLLAMA_URL,
-                     OPENROUTER_NEEDS_KEY, ORCHESTRATOR_MODEL, TABLES, confirm_db_path, tables_for)
+                     OPENROUTER_NEEDS_KEY, ORCHESTRATOR_MODEL, TABLES, confirm_db_path,
+                     refuse_index_in_work_tree, tables_for)
 from .dataflow import shown_url
 from .embeddings import get_embedder, openrouter_api_key
 from .hints import command, script
@@ -286,17 +287,20 @@ def check_environment(index_only: bool = False, db_path: Path | None = None,
                 # search, which is the least legible place to learn about it.
                 problem("no_embed_model", t("pf_no_embed_model", model=OLLAMA_EMBED_MODEL))
 
-    if db_path is None:
-        # The first real use of the configured index: where the notice of an
-        # index still at the old default is printed (once), and where a default
-        # that would land inside a git work tree is refused, naming
-        # LIBRARY_DB_PATH (ADR-026). Not for an index a command was pointed at
-        # with --db: that path was named, and a named path is obeyed.
-        try:
+    # The first real use of the index: where the notice of an index still at
+    # the old default is printed (once), and where an index inside a git work
+    # tree is refused, naming LIBRARY_DB_PATH and AYL_ALLOW_WORK_TREE (ADR-032)
+    # — the configured one whatever clause chose it, and one a command was
+    # pointed at with --db alike. A problem here, not a traceback: `ayl ask`,
+    # `doctor` and `books` READ the index, and are refused by the same rule.
+    try:
+        if db_path is None:
             confirm_db_path()
-        except RuntimeError as error:
-            problem("index_in_checkout", str(error))
-            return PreflightResult(problems, notices, kinds)
+        else:
+            refuse_index_in_work_tree(db)
+    except RuntimeError as error:
+        problem("index_in_checkout", str(error))
+        return PreflightResult(problems, notices, kinds)
     if not db.exists():
         problem("no_db", no_db_problem(db))
     else:
