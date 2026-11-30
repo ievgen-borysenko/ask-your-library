@@ -65,6 +65,7 @@ from ask_your_library.fake_backend import install_fake_backend
 install_fake_backend()
 
 from ask_your_library import nodes                                  # noqa: E402
+from ask_your_library import config                                 # noqa: E402
 from ask_your_library.home import WorkTreeRefusal                   # noqa: E402
 from ask_your_library.chat_db import check_and_record                # noqa: E402
 from ask_your_library.graph import build_graph                      # noqa: E402
@@ -888,6 +889,17 @@ def starter_questions(books: list) -> list[tuple[str, str]]:
     return rows
 
 
+def starter_catalogue() -> list:
+    """The books the starters are made from, read only from an index the
+    work-tree rule lets this process open (ADR-032). The starters endpoint is
+    answered before `on_chat_start`'s preflight, so it makes the check every
+    command makes first (`config.confirm_db_path`): a refused index is never
+    connected to, and the refusal reaches the handler as an error, which
+    leaves the screen without catalogue starters."""
+    config.confirm_db_path()
+    return nodes.list_books()
+
+
 @cl.set_starters
 async def chat_starters(user=None, language=None) -> list:
     """The four questions on the empty chat screen.
@@ -908,7 +920,7 @@ async def chat_starters(user=None, language=None) -> list:
     set_lang(starter_language(language))
     try:
         try:
-            books = await asyncio.to_thread(nodes.list_books)
+            books = await asyncio.to_thread(starter_catalogue)
         except Exception as error:
             log.warning("no starters: the catalogue could not be read (%s: %s)",
                         type(error).__name__, error)

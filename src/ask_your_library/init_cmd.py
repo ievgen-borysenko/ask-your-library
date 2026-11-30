@@ -449,6 +449,17 @@ def legacy_indexes() -> list[tuple[Path, str]]:
     return found
 
 
+def opens_here(index: Path) -> bool:
+    """Whether this run may open `index` at all: not when it lies inside a git
+    work tree without the override (`config.refuse_index_in_work_tree`), the
+    rule every command applies before it connects to an index."""
+    try:
+        config.refuse_index_in_work_tree(index)
+    except RuntimeError:
+        return False
+    return True
+
+
 def ask(question: str) -> bool:
     """The one question `ayl init` asks; an empty answer is the default."""
     try:
@@ -757,7 +768,12 @@ def _run(args) -> int:
         # override; its notice would only say the same again.
         if not (index_refused and path == reader_index):
             note(notice)
-        if path.name == "lancedb" and demo_state(path, embed, {})[0] == "complete":
+        # Opened only when the work-tree rule lets it be opened (ADR-032): the
+        # configured old index refused above, and the clone's own one found
+        # here separately, are never connected to by the command that says
+        # they are refused — however much is in them.
+        if (path.name == "lancedb" and opens_here(path)
+                and demo_state(path, embed, {})[0] == "complete"):
             # Every book in it came from the manifest: it IS a demo library,
             # and restoring it there keeps the reader's own index empty.
             note(f"it holds only the demo corpus, so `--db "

@@ -29,7 +29,7 @@ from ask_your_library.ui import launcher
 from conftest import run_fresh
 from test_add_folder import PARA, fake_embedder, write  # noqa: F401
 from test_backup import built, chat_db, chat_rows  # noqa: F401
-from test_ayl_init import init as run_init, machine  # noqa: F401
+from test_ayl_init import STARTER, demo_library, init as run_init, machine  # noqa: F401
 
 OVERRIDE = "AYL_ALLOW_WORK_TREE"
 NOTE = f"note: {OVERRIDE}=1, so "
@@ -925,6 +925,34 @@ def test_ayl_init_with_ayl_home_inside_a_work_tree_runs_end_to_end_with_the_over
     assert machine.builds == [(ayl_home / "demo" / "index", "ollama", False)]
     for what in ("the index at", "the demo library at", "files that may never be shared at"):
         assert err.count(NOTE + what) == 1, what
+
+
+@pytest.mark.parametrize("found", ["configured", "the clone's own"])
+def test_ayl_init_never_opens_an_old_index_it_refuses(machine, capsys, monkeypatch, found):
+    """Step 5 refuses an old `data/lancedb` inside a work tree, and must not
+    then open it to see whether it is a demo library: neither the configured
+    one (clause 2) nor the clone's own, found separately. Both are populated
+    — a finished demo library, which an opened one would be reported as —
+    and every LanceDB connection into the work tree fails the test."""
+    # the clone `ayl init` runs from (REPO_ROOT) is the work tree in the second case
+    repo = work_tree(machine.tmp / "checkout" if found == "configured" else machine.clone)
+    old = repo / "data" / "lancedb"
+    demo_library(old, STARTER)
+    if found == "configured":
+        use_choice(monkeypatch, config.DbPathChoice(old, 2, "clause two"))
+    real_connect = init_cmd.lancedb.connect
+
+    def connect(uri, *args, **kwargs):
+        assert not Path(uri).resolve().is_relative_to(repo.resolve()), f"connected to {uri}"
+        return real_connect(uri, *args, **kwargs)
+    monkeypatch.setattr(init_cmd.lancedb, "connect", connect)
+    run_init("--dry-run", "--no-demo")
+    out = capsys.readouterr().out
+    assert "it holds only the demo corpus" not in out
+    monkeypatch.setenv(OVERRIDE, "1")
+    monkeypatch.setattr(init_cmd.lancedb, "connect", real_connect)
+    run_init("--dry-run", "--no-demo")
+    assert "it holds only the demo corpus" in capsys.readouterr().out
 
 
 def test_local_cards_inside_a_work_tree_are_refused_and_pass_with_the_override(
