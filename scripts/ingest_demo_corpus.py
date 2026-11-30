@@ -63,6 +63,7 @@ import yaml
 
 from ask_your_library.bookkey import author_of, book_key, chunk_id, title_of
 from ask_your_library.config import DB_PATH, EMBED_BACKEND, confirm_db_path
+from ask_your_library.home import refuse_in_work_tree
 from ask_your_library.embeddings import get_embedder
 from ask_your_library.index_meta import (CARDS_PREFIX, META_TABLE, check_index, chunk_lengths,
                                          expected_chunker, length_mismatch, read_index_meta,
@@ -997,7 +998,9 @@ def main(argv: list[str] | None = None) -> None:
                     help="where the downloads (DIR/raw) and the prepared texts (DIR/prepared) "
                          "go, instead of the checkout's data/; with it the run writes nothing "
                          "under the checkout, corpus/toc/ included (`ayl init --demo` passes "
-                         "$AYL_HOME/demo/cache). The sources are still verified against the "
+                         "$AYL_HOME/demo/cache). Refused inside a git work tree, like every "
+                         "place the reader's machine writes (ADR-032). The sources are still "
+                         "verified against the "
                          "manifest's pins")
     ap.add_argument("--no-verify", action="store_true",
                     help="skip manifest checksum verification of sources")
@@ -1068,6 +1071,18 @@ def main(argv: list[str] | None = None) -> None:
     if args.cache_dir:
         RAW_DIR, PREPARED_DIR, WRITE_TOC = (args.cache_dir / "raw", args.cache_dir / "prepared",
                                             False)
+        # A named cache is written to — the downloads and the prepared texts —
+        # so it is judged like every other place this machine writes (ADR-032,
+        # kind "demo"): the folder and both subfolders, each resolved, so a
+        # `raw` or `prepared` that is a link into a checkout counts where it
+        # points. Before the first write. Without --cache-dir the developer's
+        # layout, the checkout's own data/, is the documented one (ADR-026).
+        try:
+            for folder in (args.cache_dir, RAW_DIR, PREPARED_DIR):
+                refuse_in_work_tree(folder, "demo")
+        except RuntimeError as error:
+            raise SystemExit(f"--cache-dir {args.cache_dir}: name a folder outside any "
+                             f"repository. {error}") from None
 
     manifest = load_manifest()
     entries = starter_entries(manifest) if args.starter else all_entries(manifest)

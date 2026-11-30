@@ -148,3 +148,59 @@ def test_without_a_cache_dir_the_developer_s_run_keeps_its_layout():
     assert demo.RAW_DIR == REPO / "data" / "raw"
     assert demo.PREPARED_DIR == REPO / "data" / "prepared"
     assert demo.WRITE_TOC is True
+
+
+# --- a named cache inside a git work tree (ADR-032) ---------------------------------
+
+def _work_tree_and_cache(tmp_path, where):
+    """A work tree, and a --cache-dir that is inside it (`root`) or outside it
+    with its `raw` or `prepared` a link into it."""
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    if where == "root":
+        return repo, repo / "cache"
+    cache = tmp_path / "outside-cache"
+    cache.mkdir()
+    (repo / where).mkdir()
+    (cache / where).symlink_to(repo / where, target_is_directory=True)
+    return repo, cache
+
+
+def _written_in(repo):
+    return sorted(str(path.relative_to(repo)) for path in repo.rglob("*")
+                  if ".git" not in path.relative_to(repo).parts and path.is_file())
+
+
+@pytest.mark.parametrize("where", ["root", "raw", "prepared"])
+def test_a_cache_dir_inside_a_work_tree_is_refused_before_the_first_write(
+        isolated, tmp_path, monkeypatch, where):
+    """A named cache is written to, so it is judged like every other place the
+    reader's machine writes (kind "demo"): the folder and its `raw/` and
+    `prepared/`, resolved, so a link at either into a checkout counts where it
+    points. Refused through the script's own command line before anything is
+    written; with the override the same run writes there."""
+    repo, cache = _work_tree_and_cache(tmp_path, where)
+    argv = ["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)]
+    with pytest.raises(SystemExit) as refused:
+        demo.main(argv)
+    message = str(refused.value.code)
+    assert "inside the git work tree" in message and "AYL_ALLOW_WORK_TREE=1" in message
+    assert f"--cache-dir {cache}: name a folder outside any repository" in message
+    assert _written_in(repo) == []
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    demo.main(argv)
+    written = _written_in(repo)
+    if where == "prepared":
+        assert "prepared/frankenstein.json" in written
+    elif where == "raw":
+        assert "raw/pg84.txt" in written
+    else:
+        assert "cache/prepared/frankenstein.json" in written
+
+
+def test_a_cache_dir_outside_any_work_tree_is_not_judged_by_where_the_checkout_is(isolated):
+    """The check is about the cache: a run from a checkout (this one) with a
+    cache outside any work tree goes ahead, as `ayl init --demo` runs it."""
+    cache = isolated / "demo" / "cache"
+    demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
+    assert (cache / "prepared" / "frankenstein.json").is_file()
