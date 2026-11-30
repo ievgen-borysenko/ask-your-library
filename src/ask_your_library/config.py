@@ -233,16 +233,22 @@ def legacy_db_move(choice: DbPathChoice, home: Path | None = None) -> str:
     The old index is usually inside the checkout it was built in, and then
     `ayl backup` refuses to open it like every other command (ADR-032): the
     backup line carries `AYL_ALLOW_WORK_TREE=1` for that one command, which
-    is what lets the copy out.
+    is what lets the copy out. The same when the chat database the backup
+    reads is inside a work tree (a checkout's old `.chainlit/chat.db`): the
+    backup opens it read-write, and is refused there without the override.
 
     Every path that lands in a command or an assignment is shell-quoted: the
     reader copies these lines into a terminal, and an `AYL_HOME` with a space
     in it would split the argument, one with a `$` or a backtick would run."""
     from .home import ALLOW_WORK_TREE, git_work_tree_of      # home imports this module
+    from .ingest.backup import default_chat_db               # imports this module too
     base = Path(AYL_HOME if home is None else home).expanduser().resolve()
     index, chat = shlex.quote(str(base / "index")), shlex.quote(str(base / "ui" / ".chainlit" /
                                                                   "chat.db"))
-    allow = f"{ALLOW_WORK_TREE}=1 " if git_work_tree_of(choice.path) is not None else ""
+    chat_source = default_chat_db()
+    reads_a_work_tree = (git_work_tree_of(choice.path) is not None
+                         or (chat_source.is_file() and git_work_tree_of(chat_source) is not None))
+    allow = f"{ALLOW_WORK_TREE}=1 " if reads_a_work_tree else ""
     return (f"To move it: `{allow}{command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
             f"--chat-db {chat}`, then move "

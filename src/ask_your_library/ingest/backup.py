@@ -274,6 +274,13 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
         raise BackupError(f"{target} already exists — give --backup another directory, or "
                           f"wait a second and run it again")
     chat_db = Path(chat_db) if chat_db is not None else default_chat_db()
+    if chat_db.is_file():
+        # The chat database is the SOURCE here, and still judged like a target
+        # (ADR-032): `copy_chat_db` opens it read-write, and closing a
+        # connection over a database in WAL mode can checkpoint it, which
+        # writes its pages. Resolved, so a link at its name counts where it
+        # points.
+        _refuse_in_work_tree(chat_db, "chat")
 
     with ingest_lock(db_path, command="ayl backup", doing="back up"):
         # Before anything is written: a tree that cannot be copied faithfully
@@ -440,7 +447,13 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
     except WorkTreeRefusal as error:
         raise BackupError(str(error)) from None
     if (backup_dir / CHAT_DB_NAME).is_file():
-        _refuse_in_work_tree(Path(chat_db) if chat_db is not None else default_chat_db(), "chat")
+        target_chat = Path(chat_db) if chat_db is not None else default_chat_db()
+        # Where the copy is staged and `os.replace` publishes it: the folder
+        # that holds the name, resolved — a symlink AT the name is replaced,
+        # not followed, so the folder is where the file lands. The name itself
+        # too, resolved, for the link's own target.
+        _refuse_in_work_tree(target_chat.parent, "chat")
+        _refuse_in_work_tree(target_chat, "chat")
     # `verify` reports these as problems and so has already refused above; this
     # is the belt for the case of a backup directory written by something else.
     _refuse_symlinks(source_index, "restore")

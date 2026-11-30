@@ -229,6 +229,10 @@ def scratch_dir() -> Path:
     return home.scratch_dir()
 
 
+# The chat database and the journal files SQLite keeps beside it.
+CHAT_DB_FILES = ("chat.db", "chat.db-wal", "chat.db-shm", "chat.db-journal")
+
+
 def refuse_work_tree() -> None:
     """The web chat's two places for the reader's text, refused inside a git
     work tree before anything of the chat is written (ADR-032): the folder of
@@ -239,7 +243,12 @@ def refuse_work_tree() -> None:
     Called by `prepare`, for a server `ayl ui` starts, and by `app.py` at its
     import, for one started with `chainlit run` directly. A checkout's old
     chat database (`legacy_chat_db`) is inside that checkout, so the refusal
-    then carries its move as well."""
+    then carries its move as well.
+
+    The folder alone is not enough: SQLite follows a symlink at `chat.db`, and
+    writes its journal beside the file it resolves to, so the database file
+    and its journal names are judged too, each resolved — a link planted at
+    any of them that points into a work tree is refused like the folder."""
     chat = chainlit_dir()
     legacy = None if os.environ.get("AYL_CHAINLIT_DIR") else legacy_chat_db()
     try:
@@ -249,6 +258,8 @@ def refuse_work_tree() -> None:
             raise
         raise home.WorkTreeRefusal(f"{error} It is the old default, the checkout's "
                                    f".chainlit/chat.db: {legacy_chat_db_move(legacy)}.") from None
+    for name in CHAT_DB_FILES:
+        home.refuse_in_work_tree(chat / name, "chat")
     home.refuse_in_work_tree(scratch_dir(), "scratch")
 
 

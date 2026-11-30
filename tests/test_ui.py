@@ -1362,3 +1362,36 @@ def test_a_server_started_directly_inside_a_work_tree_runs_with_the_override(
     err = capsys.readouterr().err
     assert err.count("note: AYL_ALLOW_WORK_TREE=1, so the web chat's database") == 1
     assert err.count("note: AYL_ALLOW_WORK_TREE=1, so the scratchpads") == 1
+
+
+def test_a_server_started_directly_refuses_a_link_at_its_chat_database_into_a_work_tree(
+        monkeypatch, tmp_path, capsys):
+    """SQLite follows a symlink at `chat.db`, so a folder outside any work tree
+    is not enough: the import judges the database file resolved and refuses
+    before it is opened. With the override the server starts, and the
+    database is the file the link names, on purpose."""
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "history.db").write_bytes(b"")
+    chat = tmp_path / "ui" / ".chainlit"
+    chat.mkdir(parents=True)
+    (chat / "chat.db").symlink_to(repo / "history.db")
+    _ui_env(monkeypatch, chat)
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str(tmp_path / "pads"))
+    sys.modules.pop(UI_MODULE, None)
+    try:
+        with pytest.raises(SystemExit) as refused:
+            importlib.import_module(UI_MODULE)
+    finally:
+        sys.modules.pop(UI_MODULE, None)
+    assert f"{chat / 'chat.db'} resolves to" in str(refused.value.code)
+    assert (repo / "history.db").read_bytes() == b"", "the database was never opened"
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    sys.modules.pop(UI_MODULE, None)
+    try:
+        importlib.import_module(UI_MODULE)
+    finally:
+        sys.modules.pop(UI_MODULE, None)
+    assert (repo / "history.db").stat().st_size > 0
+    assert capsys.readouterr().err.count("note: AYL_ALLOW_WORK_TREE=1, so the web chat's "
+                                         "database") == 1

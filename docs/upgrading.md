@@ -52,8 +52,9 @@ Not released yet: this section collects what 0.6.0 changes for an existing insta
    (one line on the terminal, wrapped here). Nothing is moved for you. Pick one of three:
 
    **Move the index out** (the default place is outside any repository). `ayl backup` opens the
-   index it copies, so it needs the override for this one command — run it in the checkout when
-   the index is the old `data/lancedb` there:
+   index it copies, and the chat database it copies with it, so it needs the override for this one
+   command when either is inside a work tree (a checkout's old `.chainlit/chat.db` included: it is
+   opened read-write) — run it in the checkout when the index is the old `data/lancedb` there:
 
    ```bash
    AYL_ALLOW_WORK_TREE=1 uv run ayl backup ~/ayl-backups

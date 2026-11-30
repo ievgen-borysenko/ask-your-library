@@ -543,6 +543,36 @@ def test_restore_target_chat_db_passes_with_the_override(built, tmp_path, capsys
     assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
 
 
+def test_a_restore_onto_a_chat_link_in_a_work_tree_is_refused_and_touches_nothing(
+        built, tmp_path, monkeypatch):  # noqa: F811
+    """A restore stages the chat database beside the target's NAME and
+    `os.replace`s it there, replacing a link rather than following it. A link
+    inside a work tree that points outside is judged where the file would
+    land — the folder holding the name — and refused before anything moves:
+    the index and the link are left as they were."""
+    taken = backup(tmp_path / "db", tmp_path / "backups",
+                   chat_db=chat_db(tmp_path, rows=("from the backup",)))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    live = chat_db(outside, rows=("the live history",))
+    repo = work_tree(tmp_path / "notes")
+    (repo / "chat.db").symlink_to(live)
+    index_before = sorted(path.relative_to(tmp_path / "db") for path in
+                          (tmp_path / "db").rglob("*"))
+    with pytest.raises(BackupError, match="inside the git work tree"):
+        restore(taken, tmp_path / "db", chat_db=repo / "chat.db", force=True)
+    assert sorted(path.relative_to(tmp_path / "db") for path in
+                  (tmp_path / "db").rglob("*")) == index_before
+    assert (repo / "chat.db").is_symlink() and (repo / "chat.db").resolve() == live.resolve()
+    assert chat_rows(live) == ["the live history"]
+    assert sorted(path.name for path in repo.iterdir()) == [".git", "chat.db"]
+    monkeypatch.setenv(OVERRIDE, "1")
+    restore(taken, tmp_path / "db", chat_db=repo / "chat.db", force=True)
+    assert not (repo / "chat.db").is_symlink()
+    assert chat_rows(repo / "chat.db") == ["from the backup"]
+    assert chat_rows(live) == ["the live history"]
+
+
 def test_a_backup_without_a_chat_db_does_not_judge_the_chat_target(built, tmp_path,  # noqa: F811
                                                                    monkeypatch):
     """Nothing is written to the chat database's place when the backup holds
@@ -575,6 +605,46 @@ def test_backup_destination_passes_with_the_override(built, tmp_path, capsys,  #
     taken = backup(tmp_path / "db", repo / "backups")
     assert (taken / "MANIFEST.json").is_file()
     assert capsys.readouterr().err.count(NOTE + "a backup at") == 1
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["the file", "a link to it"])
+def test_backup_s_chat_source_inside_a_work_tree_is_refused_and_passes_with_the_override(
+        built, tmp_path, monkeypatch, capsys, link):  # noqa: F811
+    """The chat database is the backup's SOURCE, and still judged: it is
+    opened read-write, and closing a connection over a database in WAL mode
+    can checkpoint it, which writes into the work tree. A link to it from
+    outside counts where it points."""
+    repo = work_tree(tmp_path / "notes")
+    source = chat_db(repo, rows=("kept",), wal=True)
+    if link:
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "chat.db").symlink_to(source)
+        source = tmp_path / "outside" / "chat.db"
+    with pytest.raises(BackupError, match="the web chat's database"):
+        backup(tmp_path / "db", tmp_path / "backups", chat_db=source)
+    assert not (tmp_path / "backups").exists()
+    monkeypatch.setenv(OVERRIDE, "1")
+    taken = backup(tmp_path / "db", tmp_path / "backups", chat_db=source)
+    assert chat_rows(taken / "chat.db") == ["kept"]
+    assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
+
+
+def test_the_legacy_move_carries_the_override_when_the_chat_database_it_reads_is_in_a_tree(
+        tmp_path, monkeypatch):
+    """`ayl backup` copies the chat database too, and is refused over one
+    inside a work tree: the move of an old index outside any carries the
+    override all the same when that is where the chat database is."""
+    old = legacy_index(tmp_path / "plain")
+    repo = work_tree(tmp_path / "checkout")
+    chat_db(repo)
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(repo / "chainlit"))
+    move = config.legacy_db_move(config.DbPathChoice(old, 2, "clause two"),
+                                 home=tmp_path / "ayl")
+    assert f"`{OVERRIDE}=1 {command('ayl backup <dir>')}`" in move
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "no-chat"))
+    move = config.legacy_db_move(config.DbPathChoice(old, 2, "clause two"),
+                                 home=tmp_path / "ayl")
+    assert f"`{command('ayl backup <dir>')}`" in move and OVERRIDE not in move
 
 
 def test_the_way_out_of_a_work_tree_is_one_backup_with_the_override_then_a_restore(
@@ -727,6 +797,31 @@ def test_ayl_ui_refuses_in_one_line_before_the_server_starts(tmp_path, monkeypat
     assert ayl.main(["ui"]) == 1
     err = capsys.readouterr().err
     assert "inside the git work tree" in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize("name", ["chat.db", "chat.db-wal"])
+def test_a_link_at_the_chat_database_that_points_into_a_work_tree_is_refused(
+        tmp_path, monkeypatch, capsys, name):
+    """SQLite follows a symlink at `chat.db` and writes its journal beside the
+    file it resolves to: the folder outside a work tree is not enough, so the
+    database file and its journal names are judged resolved — by `ayl ui`'s
+    preparation and by the check `app.py` makes at its import alike."""
+    repo = work_tree(tmp_path / "notes")
+    (repo / "history.db").write_bytes(b"")
+    chat = tmp_path / "outside" / ".chainlit"
+    chat.mkdir(parents=True)
+    (chat / name).symlink_to(repo / "history.db")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(chat))
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str(tmp_path / "scratch"))
+    monkeypatch.setattr(launcher, "start", lambda *a, **k: pytest.fail("the server was started"))
+    with pytest.raises(home.WorkTreeRefusal, match=f"{chat / name} resolves to"):
+        launcher.refuse_work_tree()
+    assert ayl.main(["ui"]) == 1
+    assert f"{chat / name} resolves to" in capsys.readouterr().err
+    assert (repo / "history.db").read_bytes() == b""
+    monkeypatch.setenv(OVERRIDE, "1")
+    launcher.refuse_work_tree()
+    assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
 
 
 # --- the demo library and its cache --------------------------------------------
