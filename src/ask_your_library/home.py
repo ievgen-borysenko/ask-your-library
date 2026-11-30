@@ -45,9 +45,10 @@ from pathlib import Path
 
 from ask_your_library import config
 
-# The one override, for every sink (ADR-032). Exactly `1` once surrounding
-# whitespace is stripped; anything else — blank, `true`, `yes`, `0` — is unset,
-# so a value nobody meant as consent is never read as one. Read per call and
+# The one override, for every sink (ADR-032). Exactly `1`, the raw value as
+# the process sees it, nothing stripped; anything else — ` 1`, `1 `, blank,
+# `true`, `yes`, `0` — is unset, so a value nobody meant as consent, or one
+# a typo or an interpolation produced, is never read as one. Read per call and
 # never at import, through the usual precedence (exported, the project's
 # `.env`, `$AYL_HOME/config.env`), which `config` has already applied to
 # `os.environ` by the time anything here runs.
@@ -76,8 +77,9 @@ def git_work_tree_of(path: Path) -> Path | None:
 
 
 def work_tree_allowed() -> bool:
-    """Whether `AYL_ALLOW_WORK_TREE` is set to exactly `1`."""
-    return os.environ.get(ALLOW_WORK_TREE, "").strip() == "1"
+    """Whether `AYL_ALLOW_WORK_TREE` is exactly `1`: the raw value, with no
+    whitespace stripped, so a padded value is a refusal, not consent."""
+    return os.environ.get(ALLOW_WORK_TREE) == "1"
 
 
 def ayl_home() -> Path:

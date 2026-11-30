@@ -110,9 +110,11 @@ def test_a_symlink_outside_that_points_into_a_work_tree_is_refused(tmp_path, mon
     assert home.refuse_in_work_tree(link, "scratch") == link
 
 
-@pytest.mark.parametrize("value", ["true", "yes", "0", "", "   ", "11", "1.0", "on"])
+@pytest.mark.parametrize("value", ["true", "yes", "0", "", "   ", "11", "1.0", "on",
+                                   " 1", "1 ", "\t1\n", "1\n"])
 def test_override_values_other_than_1_do_not_pass(tmp_path, monkeypatch, value):
-    """Exactly `1`: a value nobody meant as consent is never read as one."""
+    """Exactly `1`, the raw value: a value nobody meant as consent — padded
+    ones included — is never read as one."""
     repo = work_tree(tmp_path / "repo")
     monkeypatch.setenv(OVERRIDE, value)
     assert not home.work_tree_allowed()
@@ -120,12 +122,39 @@ def test_override_values_other_than_1_do_not_pass(tmp_path, monkeypatch, value):
         home.refuse_in_work_tree(repo / "index", "index")
 
 
-@pytest.mark.parametrize("value", ["1", " 1", "1 ", "\t1\n"])
-def test_the_override_is_1_after_surrounding_whitespace_is_stripped(tmp_path, monkeypatch, value):
-    """A `.env` line keeps its trailing spaces; `1` with them is still `1`."""
+def test_the_override_is_exactly_the_raw_value_1(tmp_path, monkeypatch):
     repo = work_tree(tmp_path / "repo")
-    monkeypatch.setenv(OVERRIDE, value)
+    monkeypatch.setenv(OVERRIDE, "1")
     assert home.refuse_in_work_tree(repo / "index", "index") == repo / "index"
+
+
+def test_a_padded_override_does_not_open_an_index_for_ayl_doctor(tmp_path, monkeypatch):
+    """The value differs from `1`, so `ayl doctor --db` over an index inside a
+    work tree is refused as without it."""
+    repo = work_tree(tmp_path / "repo")
+    monkeypatch.setenv(OVERRIDE, "1 ")
+    problems = preflight.check_environment(index_only=True, db_path=repo / "index")
+    assert problems.kinds == ["index_in_checkout"]
+
+
+ENV_RESOLUTION = ("from ask_your_library import ayl\n"
+                  "raise SystemExit(ayl.main(['init', '--print-env-resolution']))")
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("AYL_ALLOW_WORK_TREE=${OPENROUTER_API_KEY}", "ignored: not 1"),
+    ("AYL_ALLOW_WORK_TREE=1", "1 (set)")])
+def test_the_env_resolution_prints_the_override_s_state_never_its_value(tmp_path, line, shown):
+    """A project `.env` may interpolate the override from anything, a key
+    included, and the key's own row is masked: the override's row says only
+    the state the check reads. The canary is the key's value, and it is in
+    neither stream."""
+    canary = "review-canary-5d1e"
+    (tmp_path / ".env").write_text(f"{line}\n", encoding="utf-8")
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, OPENROUTER_API_KEY=canary)
+    assert child.returncode == 0, child.stderr
+    assert canary not in child.stdout and canary not in child.stderr
+    assert f"  {OVERRIDE}={shown}  [" in child.stdout
 
 
 def test_the_override_is_read_per_call_not_at_import(tmp_path, monkeypatch):

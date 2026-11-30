@@ -1881,14 +1881,15 @@ before, so a link outside a checkout that points into one is inside it.
 **One override, `AYL_ALLOW_WORK_TREE=1`, and why exactly one.** A reader who keeps a work tree on
 purpose (a private notes repository, a Codespace whose home is under `/workspaces`, a developer's
 throwaway index) sets one variable, read through the usual precedence (ADR-027) and per call, never
-at import. Exactly `1` once surrounding whitespace is stripped; `true`, `0` and blank are unset, so
-nothing a reader did not mean as consent reads as one. With it a write goes through, and one line on
-stderr per process and kind names the path, the work tree and the variable; `--help` and
-`--version` say nothing, since nothing is checked at import. One switch, because the consent is
-one thing — "my books' text may sit where `git add` reaches it" — and a switch per sink would be
-seven decisions with the same answer and seven chances to forget one; the smaller, per-sink change
-already exists and is better: the variable that moves that one kind of file out of the tree, which
-every refusal names first.
+at import. Exactly `1`, the raw value with nothing stripped; ` 1`, `true`, `0` and blank are unset,
+so nothing a reader did not mean as consent reads as one. `ayl init --print-env-resolution` shows
+its state (`1 (set)`, `ignored: not 1`), never its value, which a `.env` may interpolate from
+anything, a key included. With it a write goes through, and one line on stderr per process and kind
+names the path, the work tree and the variable; `--help` and `--version` say nothing, since nothing
+is checked at import. One switch, because the consent is one thing — "my books' text may sit where
+`git add` reaches it" — and a switch per sink would be seven decisions with the same answer and
+seven chances to forget one; the smaller, per-sink change already exists and is better: the variable
+that moves that one kind of file out of the tree, which every refusal names first.
 
 **The one place the override does not reach.** A local card of the engineer's shelf is a
 model-written card of a NoDerivatives work, and none is ever written inside this repository's own

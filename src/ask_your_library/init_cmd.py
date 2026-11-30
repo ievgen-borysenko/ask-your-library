@@ -474,6 +474,10 @@ def print_env_resolution() -> int:
         value = os.environ.get(name)
         if value is None:
             shown = "(unset)"
+        elif name == home.ALLOW_WORK_TREE:
+            # Only the state the check reads, never the value: a `.env` may
+            # interpolate it from anything, a key included (`${...}`).
+            shown = "1 (set)" if home.work_tree_allowed() else "ignored: not 1"
         elif any(part in name for part in SECRET_PARTS):
             shown = f"<set, {len(value)} chars>" if value else "(blank)"
         elif name in dataflow.ENDPOINT_VARS:
