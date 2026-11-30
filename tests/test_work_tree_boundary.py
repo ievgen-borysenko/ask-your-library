@@ -502,6 +502,38 @@ def test_a_tilde_in_db_is_expanded_by_its_command_and_judged_expanded(
     assert not (repo / "home").exists()
 
 
+def test_a_restore_onto_a_dangling_index_link_in_a_work_tree_stages_nothing_there(
+        built, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """`--db repo/idx`, a link to a folder that is not there (an unmounted
+    disk): the index check follows the link out of the work tree, but the copy
+    would be staged, locked and renamed beside the NAME, inside it. That
+    folder is judged too, so without the override the restore is refused with
+    nothing staged; with it, the dangling link is refused as such — a clean
+    error, not a rename that fails half way — and still nothing is staged."""
+    taken = backup(tmp_path / "db", tmp_path / "backups")
+    repo = work_tree(tmp_path / "notes")
+    (repo / "idx").symlink_to(tmp_path / "unmounted" / "index", target_is_directory=True)
+
+    def untouched():
+        assert sorted(path.name for path in repo.iterdir()) == [".git", "idx"]
+        assert (repo / "idx").is_symlink() and not (tmp_path / "unmounted").exists()
+    with pytest.raises(BackupError, match="inside the git work tree"):
+        restore(taken, repo / "idx")
+    untouched()
+    assert ayl.main(["restore", str(taken), "--db", str(repo / "idx")]) == 1
+    err = capsys.readouterr().err
+    assert "inside the git work tree" in err and "Traceback" not in err
+    untouched()
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(BackupError, match="which does not exist"):
+        restore(taken, repo / "idx")
+    untouched()
+    assert ayl.main(["restore", str(taken), "--db", str(repo / "idx")]) == 1
+    err = capsys.readouterr().err
+    assert "which does not exist" in err and "Traceback" not in err
+    untouched()
+
+
 def test_restore_target_index_passes_with_the_override(built, tmp_path, capsys,  # noqa: F811
                                                        allow):
     taken = backup(tmp_path / "db", tmp_path / "backups")

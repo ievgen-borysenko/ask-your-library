@@ -464,6 +464,20 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
     # aside, the lock, the copy — happens there; an absent path is taken as
     # given, because there is nothing to follow.
     target_dir = db_path.resolve() if existing else db_path
+    # Where the work happens, judged as well as what the name resolves to: the
+    # copy is staged as `<name>.restoring-<stamp>` BESIDE the target, the lock
+    # lives beside it and the swap is a rename there. For an absent target —
+    # a dangling link (an unmounted disk, a folder moved away) included — that
+    # is the folder holding the NAME, which the index check above, following
+    # the link to wherever it points, never looked at.
+    _refuse_in_work_tree(target_dir.parent.resolve(), "index")
+    if not existing and db_path.is_symlink():
+        # A rename onto a link is not a restore into the folder it names, and
+        # fails half way, with the copy already made: refused before any of it.
+        raise BackupError(
+            f"refusing to restore to {db_path}: it is a link to {os.readlink(db_path)}, which "
+            f"does not exist (an unmounted disk, or a folder moved away). Make that folder "
+            f"reachable, or point --db at a real folder. Nothing was touched.")
     if existing and not force:
         raise BackupError(
             f"refusing to restore over {db_path}: an index is already there "
