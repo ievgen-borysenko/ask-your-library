@@ -1078,6 +1078,35 @@ def test_a_link_at_the_chat_database_that_points_into_a_work_tree_is_refused(
 
 # --- the demo library and its cache --------------------------------------------
 
+@pytest.fixture
+def demo_run(monkeypatch):
+    """The demo build's script, with the globals `main` sets for a --cache-dir
+    run put back after the test."""
+    from test_ingest_demo_ledger import demo
+
+    for name in ("RAW_DIR", "PREPARED_DIR", "WRITE_TOC", "VERIFY_CHECKSUMS", "CACHE_NAMED"):
+        monkeypatch.setattr(demo, name, getattr(demo, name))
+    return demo
+
+
+def test_a_prepare_stage_is_not_refused_over_an_index_it_never_opens(tmp_path, monkeypatch,
+                                                                     demo_run):
+    """Found by the merge gate: `--stage prepare-canaries --cache-dir <outside>`
+    was refused because LIBRARY_DB_PATH named a folder inside a work tree,
+    though the stage writes the cache and never opens the index. The index's
+    guard now runs for the stages that open it, and the cache keeps its own
+    check; a stage that does open the index is still refused."""
+    index = work_tree(tmp_path / "repo") / "unused-index"
+    use_choice(monkeypatch, config.DbPathChoice(index, 1, "LIBRARY_DB_PATH is set"))
+    cache = tmp_path / "cache"
+    demo_run.main(["--stage", "prepare-canaries", "--cache-dir", str(cache)])
+    assert {path.name for path in (cache / "prepared").iterdir()} == {
+        "canary-injection.json", "canary-authz.json"}
+    assert not index.exists()
+    with pytest.raises(SystemExit, match="inside the git work tree"):
+        demo_run.main(["--stage", "stamp-meta", "--cache-dir", str(cache)])
+
+
 @pytest.mark.parametrize("where", [init_cmd.demo_path, init_cmd.demo_cache])
 def test_demo_index_and_cache_inside_a_work_tree_are_refused_and_pass_with_the_override(
         tmp_path, monkeypatch, capsys, where):

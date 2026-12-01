@@ -1156,6 +1156,12 @@ def stamp_existing_tables(backend: str, chunker: str | None = None,
 
 STAGES = ("prepare-text", "prepare-audio", "prepare-canaries", "ingest", "cards",
           "stamp-meta", "checksums")
+# The stages that open the index LIBRARY_DB_PATH names, and so the only ones
+# its guard (`confirm_db_path`) belongs to. The prepare stages write the cache
+# (judged on their own, `cache_output`) and `checksums` the manifest; none of
+# them opens an index, and refusing an index they never read would stop a
+# cache build over a setting it does not use.
+INDEX_STAGES = ("all", "ingest", "cards", "stamp-meta")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1213,8 +1219,9 @@ def main(argv: list[str] | None = None) -> None:
     try:
         # The old-default notice, or the refusal of an index inside a git work
         # tree, whatever chose its path (ADR-032): after parsing, so --help
-        # says nothing.
-        confirm_db_path()
+        # says nothing, and only for a stage that opens the index.
+        if args.stage in INDEX_STAGES:
+            confirm_db_path()
     except RuntimeError as error:
         raise SystemExit(str(error)) from None
     if args.chunker and args.stage != "stamp-meta":
