@@ -24,8 +24,9 @@ one for themself (section 2(a)(1)(B)), so they also get a model-written card
 `ask_your_library.home.private_dir` refuses a folder inside a git work tree
 unless AYL_ALLOW_WORK_TREE=1 (the one override of every such refusal, ADR-032).
 Inside this repository the override does not apply: the licence boundary is the
-repository, and `card_path` and `write_card` refuse it first, whatever the
-variable says.
+repository — this checkout and every other work tree of it (a `git worktree add`
+sibling, or the main checkout seen from one) — and `card_path` and `write_card`
+refuse it first, whatever the variable says.
 
 Stages (all cached in corpus-tech/raw/, safe to re-run):
   uv run scripts/fetch_tech_shelf.py --stage fetch      # download, nothing else
@@ -1391,20 +1392,28 @@ def card_path(work: dict) -> Path:
 def refuse_in_this_repository(path: Path, work: dict | None = None) -> None:
     """The licence rule, which AYL_ALLOW_WORK_TREE does not reach: no
     model-written card of a NoDerivatives work is ever written inside this
-    repository's tree. The override is the reader's consent about their own
-    text in a work tree of their own; it cannot consent for the work's
-    licensor in the project's public repository. It runs before the shared
-    check (`private_dir` for the folder, `private_file` for the file), so a
-    reader inside this repository is told the licence rule, not to set an
-    override that would not help, and it stands whatever the override says."""
-    if path.resolve().is_relative_to(REPO.resolve()):
+    repository — this checkout's tree, or any other work tree of the same
+    repository, which commits into and publishes from it: a linked worktree
+    (`git worktree add`), or the main checkout when the script runs from a
+    linked one (`ask_your_library.home.in_repository`, by the shared git
+    directory). The override is the reader's consent about their own text in
+    a work tree of their own; it cannot consent for the work's licensor in
+    the project's public repository. It runs before the shared check
+    (`private_dir` for the folder, `private_file` for the file), so a reader
+    inside this repository is told the licence rule, not to set an override
+    that would not help, and it stands whatever the override says. The
+    writer judges the same rule again (`write_private`'s `forbid_under`)."""
+    from ask_your_library.home import in_repository
+
+    if in_repository(path, REPO):
         raise RuntimeError(
             f"{work['id'] + ': ' if work else ''}a local card may not be written inside this "
-            f"repository ({path}): "
+            f"repository or another work tree of it ({path}): "
             f"no model-written card of a NoDerivatives work is ever written here, whatever "
             f"its `cards:` says — the licence boundary is the repository. "
             f"AYL_ALLOW_WORK_TREE=1 does not apply: it is consent about your own text, not "
-            f"the licensor's. Set AYL_HOME to a folder outside this repository.")
+            f"the licensor's. Set AYL_HOME to a folder outside this repository and its work "
+            f"trees.")
 
 
 def write_card(work: dict, path: Path, text: str) -> None:

@@ -1896,14 +1896,16 @@ seven chances to forget one; the smaller, per-sink change already exists and is 
 that moves that one kind of file out of the tree, which every refusal names first.
 
 **The one place the override does not reach.** A local card of the engineer's shelf is a
-model-written card of a NoDerivatives work, and none is ever written inside this repository's own
-tree, whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
+model-written card of a NoDerivatives work, and none is ever written inside this repository — its
+tree, or any other work tree of the same repository (a `git worktree add` sibling, or the main
+checkout seen from one), told apart by the git directory they share (`home.in_repository`) —
+whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
 (`fetch_tech_shelf.refuse_in_this_repository`, run before the shared check in `local_cards_dir`,
 `card_path` and `write_card`, so a reader there is told this rule, not to set an override that would
 not help). The override is the reader's consent about their own text in a work tree of their own;
 the licence boundary is the repository, and that consent cannot be given for the work's licensor in
-the project's public repository. In any other work tree the override lets a local card through like
-every other sink. The writer makes the same check itself (`home.write_private` with `forbid_under`),
+the project's public repository. In a work tree of any other repository the override lets a local
+card through like every other sink. The writer makes the same check itself (`home.write_private` with `forbid_under`),
 on the folder it opens and the path its descriptor holds, before the first byte and again right
 before the rename, so a card folder link retargeted into the repository after the shelf's own check
 is refused there too.

@@ -29,8 +29,9 @@ through, and one line on stderr per process and kind says where it went.
 symlink planted at the file's name cannot carry the write into a checkout; a
 symlinked FILE is refused whatever the override says. One sink is stricter than
 this rule: a local card of the engineer's shelf (`scripts/fetch_tech_shelf.py`,
-`card_path`) is refused inside THIS repository's own tree whatever the override
-says. That boundary is a NoDerivatives licence's, not the reader's to waive.
+`card_path`) is refused inside THIS repository — its tree, or any other work
+tree of it (`in_repository`) — whatever the override says. That boundary is a
+NoDerivatives licence's, not the reader's to waive.
 
 What is detected is a `.git` directory or file in the path or above it. A
 bare-repository setup whose work tree is elsewhere — dotfiles kept with
@@ -79,6 +80,56 @@ def git_work_tree_of(path: Path) -> Path | None:
         if (folder / ".git").exists():
             return folder
     return None
+
+
+def git_common_dir(tree: Path) -> Path | None:
+    """The git directory every work tree of `tree`'s repository shares, resolved,
+    or None when `tree` holds no `.git` that names one.
+
+    A main checkout's `.git` directory is it. A linked worktree's `.git` is a
+    file, `gitdir: <path>` (relative to the work tree), naming a folder under
+    the main `.git/worktrees/`, whose `commondir` file names the shared one
+    (relative to that folder). A submodule's `gitdir` has no `commondir`: it
+    is a repository of its own, and its own folder is the answer."""
+    marker = Path(tree) / ".git"
+    try:
+        if marker.is_dir():
+            gitdir = marker
+        elif marker.is_file():
+            first = (marker.read_text(encoding="utf-8").splitlines() or [""])[0]
+            if not first.startswith("gitdir:"):
+                return None
+            gitdir = Path(tree) / first[len("gitdir:"):].strip()
+        else:
+            return None
+        common = gitdir / "commondir"
+        if common.is_file():
+            return (gitdir / common.read_text(encoding="utf-8").strip()).resolve()
+        return gitdir.resolve()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def in_repository(path: Path, repository: Path) -> bool:
+    """Whether `path` lands in `repository`: inside its tree, or inside ANY work
+    tree of the same repository — one whose `.git` leads to the same common
+    git directory (`git_common_dir`): a linked worktree of it (`git worktree
+    add`), or the main checkout seen from a linked one. Each of those commits
+    into, and publishes from, the one repository.
+
+    Resolved first, so a symlink counts where it points; every folder above
+    the path that holds a `.git` is asked, so a path nested in another
+    repository inside such a work tree counts too. A different repository —
+    another clone included, whose common directory is its own — does not."""
+    real, root = Path(path).resolve(), Path(repository).resolve()
+    if real.is_relative_to(root):
+        return True
+    tree = git_work_tree_of(root)
+    ours = git_common_dir(tree) if tree is not None else None
+    if ours is None:
+        return False
+    return any(git_common_dir(folder) == ours for folder in (real, *real.parents)
+               if (folder / ".git").exists())
 
 
 def work_tree_allowed() -> bool:
@@ -254,10 +305,10 @@ def _held_path(directory: int) -> Path | None:
 
 def _lands_under(root: Path, folder: Path, directory: int | None) -> bool:
     """Whether a file written into `folder` (and, once it is open, into the
-    descriptor `directory`) lands under `root`, both resolved."""
-    root = Path(root).resolve()
+    descriptor `directory`) lands in the repository `root`: under it, or in
+    any other work tree of it (`in_repository`)."""
     held = _held_path(directory) if directory is not None else None
-    return any(where.resolve().is_relative_to(root) for where in (folder, held) if where)
+    return any(in_repository(where, root) for where in (folder, held) if where)
 
 
 def write_private(path: Path, text: str, kind: str | None = None,
@@ -275,9 +326,10 @@ def write_private(path: Path, text: str, kind: str | None = None,
     folder now lies inside a git work tree (and the override is not set), the
     write is refused and the temporary file removed.
 
-    `forbid_under` is a folder this file may never land in, whatever
-    `AYL_ALLOW_WORK_TREE` says — the engineer's shelf passes its own
-    repository, the licence boundary of a NoDerivatives card. It is judged on
+    `forbid_under` is a repository this file may never land in, whatever
+    `AYL_ALLOW_WORK_TREE` says: its tree, and any other work tree of the same
+    repository (`in_repository`) — the engineer's shelf passes its own
+    checkout, the licence boundary of a NoDerivatives card. It is judged on
     the folder that is opened and on the path its descriptor holds, before the
     first byte and again right before the rename, so a link retargeted after a
     caller's own check cannot carry the file there."""

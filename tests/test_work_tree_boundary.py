@@ -1090,6 +1090,92 @@ def test_a_card_folder_link_retargeted_into_this_repository_is_refused_by_the_wr
     assert list(inside.iterdir()) == [] and list(outside.iterdir()) == []
 
 
+def git_repository_with_a_linked_worktree(tmp_path) -> tuple[Path, Path]:
+    """A real repository with one commit, and a linked worktree of it made by
+    `git worktree add`: the main checkout's `.git` is a directory, the
+    linked one's a file naming `.git/worktrees/<name>`, whose `commondir`
+    leads back. The user's hooks and signing are switched off for the one
+    commit, which a worktree needs."""
+    main, linked = tmp_path / "shelf-main", tmp_path / "shelf-linked"
+    quiet = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+             "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    subprocess.run(["git", *quiet, "-C", str(main), "commit", "-q", "--allow-empty", "-m", "x"],
+                   check=True)
+    subprocess.run(["git", *quiet, "-C", str(main), "worktree", "add", "-q", "--detach",
+                    str(linked), "HEAD"], check=True)
+    assert (linked / ".git").is_file()
+    return main, linked
+
+
+@pytest.mark.parametrize("runs_from", ["the main checkout", "the linked worktree"])
+@pytest.mark.parametrize("override", ["", "1"], ids=["without the override", "with it"])
+def test_a_local_card_in_another_work_tree_of_this_repository_is_refused(
+        tmp_path, monkeypatch, runs_from, override):
+    """Found by the merge gate: the licence check compared the card's path
+    with the checkout the script runs from only, so `AYL_HOME` in a sibling
+    made by `git worktree add` — or the main checkout, seen from a linked
+    worktree — passed, with the override, and the card landed in a work tree
+    that commits into and publishes from the same repository. Both checks,
+    the shelf's and the writer's, now tell the repository by the git
+    directory its work trees share."""
+    shelf = _load_shelf()
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    here, there = (main, linked) if runs_from == "the main checkout" else (linked, main)
+    monkeypatch.setattr(shelf, "REPO", here)
+    monkeypatch.setattr(config, "AYL_HOME", there / "ayl")
+    monkeypatch.setenv(OVERRIDE, override)
+    work = {"id": "demo-work", "cards": "local"}
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository"):
+        shelf.card_path(work)
+    target = there / "ayl" / "cards" / "tech" / "demo-work.md"
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository"):
+        shelf.write_card(work, target, "# card\n")
+    # The writer's own check, without the shelf's in front of it.
+    target.parent.mkdir(parents=True)
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(RuntimeError, match="where it is never written"):
+        home.write_private(target, "# card\n", "cards", forbid_under=here)
+    assert not target.exists()
+
+
+def test_a_local_card_in_an_unrelated_repository_passes_with_the_override(tmp_path, monkeypatch,
+                                                                          capsys):
+    """The other half: a work tree of another repository is the reader's own,
+    and the override lets a local card through there, from either kind of
+    checkout of the shelf's repository."""
+    shelf = _load_shelf()
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    other = tmp_path / "notes"
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    monkeypatch.setattr(config, "AYL_HOME", other / "ayl")
+    monkeypatch.setenv(OVERRIDE, "1")
+    work = {"id": "demo-work", "cards": "local"}
+    for checkout in (main, linked):
+        monkeypatch.setattr(shelf, "REPO", checkout)
+        path = shelf.card_path(work)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shelf.write_card(work, path, f"# card from {checkout.name}\n")
+        assert path.read_text(encoding="utf-8") == f"# card from {checkout.name}\n"
+    assert capsys.readouterr().err.count(NOTE + "the local cards at") == 1
+
+
+def test_the_repository_a_work_tree_belongs_to_is_its_shared_git_directory(tmp_path):
+    """`home.git_common_dir` and `home.in_repository` on the layouts git
+    makes: a main checkout, a linked worktree, a submodule-like `.git` file
+    with no `commondir`, and a folder in no repository."""
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    assert home.git_common_dir(main) == home.git_common_dir(linked) == (main / ".git").resolve()
+    alone = work_tree(tmp_path / "alone", "file")        # gitdir: /somewhere/else/...
+    assert home.git_common_dir(alone) == Path("/somewhere/else/.git/worktrees/x").resolve()
+    assert home.git_common_dir(tmp_path / "plain") is None
+    assert home.in_repository(linked / "deep" / "card.md", main)
+    assert home.in_repository(main / "card.md", linked)
+    assert home.in_repository(main / ".git" / "worktrees" / "x", linked)
+    assert not home.in_repository(alone / "card.md", main)
+    assert not home.in_repository(tmp_path / "plain" / "card.md", main)
+
+
 def _load_shelf():
     """The script, loaded the way tests/test_tech_shelf.py loads it."""
     import importlib.util
