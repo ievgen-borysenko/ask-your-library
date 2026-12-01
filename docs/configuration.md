@@ -40,7 +40,10 @@ value of a setting it was made from, whatever the value's length — by one nami
 The same rule names a configuration file that cannot be read by its role (`$AYL_HOME/config.env`,
 `the project's .env`) when its path holds such a value, and a refusal of a path inside a git work
 tree, or the line `AYL_ALLOW_WORK_TREE=1` prints, by the kind of file and its setting alone when the
-path, `AYL_HOME` or that setting holds one. The cost is accepted: a one- to
+path, `AYL_HOME` or that setting holds one. The lines of `ayl doctor`, `ayl books`, `ayl init`, `ayl
+add` and `--help` that name an index or a configuration file say
+`(path not shown: it holds the value of a protected setting)` in place of such a path, which a
+copied command then fails to parse. The cost is accepted: a one- to
 three-character credential turns up in many lines by chance — a letter of a folder's name, a digit
 of a port — and hides every one of them, which hides rows and never prints a value. A value of
 whitespace alone holds nothing printable and hides nothing. Only a variable's name exempts it:

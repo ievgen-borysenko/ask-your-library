@@ -66,6 +66,7 @@ from .fts import build_fts_index
 from .ledger import (INDEXED, LEGACY_CHUNKER, REQUESTED, Ledger, backfill_from_index,
                      open_ledger)
 from .backup import BackupError, backup, manifest_lines, read_manifest, restore
+from ..home import shown_path, shown_quoted
 from .lock import IngestBusy, ingest_lock
 from .publish import NoRowsError, RecoveryError, add_ledger_columns, book_revisions, \
     rebuild_table, readable_table, recover_staging, replace_book_rows, revision_of, \
@@ -1024,7 +1025,8 @@ def dry_run(books: list[Book], backend: str, db_path: Path, folder: Path | None 
             say(f"      - {title or '(untitled)'}")
         say(f"      {len(book_chunks)} chunks")
     say(f"\nwould index {len(books)} books, {sections} sections, {chunks} chunks "
-        f"into transcripts_{backend} at {db_path} (nothing written, nothing embedded)")
+        f"into transcripts_{backend} at {shown_path(db_path)} (nothing written, nothing "
+        f"embedded)")
     if merged:
         say(merged_headings_line(merged))
     if folder is not None:
@@ -1037,9 +1039,9 @@ def print_diff(diff, db_path: Path) -> None:
     that needs an index to answer. Without one every book is new, and saying so
     is more use than printing three empty lists."""
     if diff is None:
-        say(f"\nno book ledger at {db_path} yet — every book above is new")
+        say(f"\nno book ledger at {shown_path(db_path)} yet — every book above is new")
         return
-    say(f"\nagainst the ledger at {db_path}:")
+    say(f"\nagainst the ledger at {shown_path(db_path)}:")
     say(f"  {len(diff.new)} new, {len(diff.known)} already indexed "
         f"(their rows would be replaced)")
     for path in diff.new:
@@ -1056,11 +1058,11 @@ def run_doctor(backend: str, db_path: Path) -> int:
     about. Exit 0 when they agree, 1 when they do not — so it can gate a
     script, and so "no drift" is a statement and not the absence of output."""
     if not Path(db_path).exists():
-        say(f"no index at {db_path}", error=True)
+        say(f"no index at {shown_path(db_path)}", error=True)
         return 1
     db = lancedb.connect(db_path)
     report = check_ledger(db, [f"transcripts_{backend}", f"cards_{backend}"])
-    say(f"index {db_path}")
+    say(f"index {shown_path(db_path)}")
     for line in report.lines():
         say(line)
     return 0 if report.ok else 1
@@ -1084,8 +1086,8 @@ def run_backup(db_path: Path, dest: Path, chat_db: Path | None) -> int:
         say(line)
     # Both paths shell-quoted: the line is meant to be copied, and a space in
     # either would split it into arguments that name other places.
-    say(f"restore it with:  {command('ayl restore')} {shlex.quote(str(target))} "
-        f"--db {shlex.quote(str(db_path))}")
+    say(f"restore it with:  {command('ayl restore')} {shown_quoted(target, 'backup')} "
+        f"--db {shown_quoted(db_path)}")
     return 0
 
 
@@ -1102,7 +1104,7 @@ def run_restore(db_path: Path, source: Path, chat_db: Path | None, force: bool) 
     except (BackupError, IngestBusy) as error:
         say(str(error), error=True)
         return 1
-    say(f"check it with:  {command('ayl doctor')} --db {shlex.quote(str(db_path))}")
+    say(f"check it with:  {command('ayl doctor')} --db {shown_quoted(db_path)}")
     return 0
 
 
@@ -1258,7 +1260,7 @@ def main(argv: list[str] | None = None, prog: str = "ayl-add") -> int:
             code = run_backup(db_path, args.backup.expanduser(), chat_db)
             if code:
                 return code
-        say(f"embedding {len(books)} books with {args.backend} into {db_path} ...")
+        say(f"embedding {len(books)} books with {args.backend} into {shown_path(db_path)} ...")
         counts = add_books(books, args.backend, db_path, folder, prune=args.prune,
                            rebuild=args.rebuild, force=args.force)
     except (IngestError, IngestBusy, RecoveryError) as error:  # one line, not a traceback
@@ -1269,7 +1271,7 @@ def main(argv: list[str] | None = None, prog: str = "ayl-add") -> int:
         f"{counts['chunks']} chunks")
     if counts["merged_headings"]:
         say(merged_headings_line(counts["merged_headings"]))
-    say(f"table {counts['table']} in {db_path}; embedding model {counts['model']} "
+    say(f"table {counts['table']} in {shown_path(db_path)}; embedding model {counts['model']} "
         f"({counts['dims']} dims), FTS index rebuilt in {counts['fts_seconds']:.1f}s "
         f"(whole, every run)")
     for line in counts["orphaned_by_rebuild"]:
@@ -1298,7 +1300,7 @@ def ask_line(db_path: Path, named: bool) -> str:
     ask = f'{command("ayl ask")} "..."'
     if not named and config.db_path_persists():
         return ask
-    return f"LIBRARY_DB_PATH={shlex.quote(str(db_path))} {ask}"
+    return f"LIBRARY_DB_PATH={shown_quoted(db_path)} {ask}"
 
 
 def ayl_add_main(argv: list[str] | None = None) -> int:

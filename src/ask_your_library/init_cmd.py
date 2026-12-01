@@ -35,7 +35,6 @@ file written, no index opened that does not already exist.
 import argparse
 import importlib.util
 import os
-import shlex
 import subprocess
 import sys
 import textwrap
@@ -145,7 +144,22 @@ def problem(text: str) -> None:
 
 
 def quoted(path: Path) -> str:
-    return shlex.quote(str(path))
+    """A path in a command the reader copies: shell-quoted, or a line that does
+    not parse when the path holds a protected value (`home.shown_quoted`)."""
+    return home.shown_quoted(path)
+
+
+def named_path(path: Path) -> str:
+    """A path a line of this command names: as it is, unless it, or the raw
+    AYL_HOME or LIBRARY_DB_PATH, holds a protected value (`home.shown_path`)."""
+    return home.shown_path(path)
+
+
+def write_failure(error: Exception) -> str:
+    """An error writing the configuration file, as a line: an OSError carries
+    the file name, so the whole text is judged by the same rule."""
+    return home.screened(str(error), f"the configuration file could not be written "
+                         f"({home.NOT_SHOWN})", str(error), kind=None)
 
 
 # --- the parser -----------------------------------------------------------------
@@ -205,15 +219,18 @@ def existing_configuration() -> Path | None:
     return config.HOME_CONFIG if config.HOME_CONFIG.is_file() else None
 
 
-def described(path: Path) -> str:
+def described(path: Path, screened: bool = True) -> str:
     """A configuration file, named — and said to be outside this checkout when
     it is a `.env` that is: a `.env` the reader did not expect to be read is
-    the one worth pointing at."""
+    the one worth pointing at. Named through `home.shown_path`, unless the
+    caller judges the whole line itself (`screened=False`: the header of
+    `--print-env-resolution`, which goes through `held_back`)."""
+    named = home.shown_path(path, None) if screened else str(path)
     if path == config.HOME_CONFIG:
-        return str(path)
+        return named
     if REPO_ROOT and Path(path).resolve().is_relative_to(Path(REPO_ROOT).resolve()):
-        return str(path)
-    return f"{path} (a .env outside this checkout)" if REPO_ROOT else f"{path} (a .env)"
+        return named
+    return f"{named} (a .env outside this checkout)" if REPO_ROOT else f"{named} (a .env)"
 
 
 def mode_of(llm_backend: str, embed_backend: str) -> str:
@@ -524,7 +541,7 @@ def print_env_resolution() -> int:
     the settings it was made from (`made_from`): a row whose value is printed
     in any form, its own setting; a `config.env` source label, the header and
     the index of the closing line, the settings their paths come from."""
-    project = (described(config.PROJECT_ENV) if config.PROJECT_ENV is not None
+    project = (described(config.PROJECT_ENV, screened=False) if config.PROJECT_ENV is not None
                else "the project's .env (none found)")
     say(held_back("Where each setting comes from, highest first: exported, then "
                   f"{project}, then "
@@ -788,7 +805,7 @@ def _run(args) -> int:
             except RuntimeError as error:
                 problem(f"{error}")
                 refused.append("the configuration file would be refused")
-            plan(f"write {target} (mode 0600):")
+            plan(f"write {home.shown_path(target, None)} (mode 0600):")
             for line in text.splitlines():
                 if not line.startswith("#"):
                     note(f"  {line}")
@@ -797,21 +814,22 @@ def _run(args) -> int:
                 home.private_dir().mkdir(parents=True, exist_ok=True)
                 home.write_private(target, text)
             except (RuntimeError, OSError) as error:
-                problem(f"{error}")
+                problem(write_failure(error))
                 return preflight.EXIT_NOT_READY
-            note(f"wrote {target}")
+            note(f"wrote {home.shown_path(target, None)}")
             changed = True
             for line in text.splitlines():
                 if not line.startswith("#"):
                     note(f"  {line}")
         if written == "hosted":
-            note(f"OPENROUTER_API_KEY is left empty on purpose: set it in {target} (or export "
+            note(f"OPENROUTER_API_KEY is left empty on purpose: set it in "
+                 f"{home.shown_path(target, None)} (or export "
                  f"it) before the first question. `ayl init` never takes a key.")
 
     # --- 5 ---
     step(5, "Libraries")
     reader_index = config.DB_PATH
-    note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
+    note(f"your index: {named_path(reader_index)} — {config.DB_CHOICE.reason}")
     index_refused = False
     try:
         # Whatever clause chose it (ADR-032): a LIBRARY_DB_PATH or an old
@@ -891,23 +909,25 @@ def _run(args) -> int:
             state, detail = demo_state(target, embed, wanted)
             label = "the whole demo corpus" if full else "the starter demo library"
             if state == "complete":
-                note(f"demo library: {target} — already built ({detail}); nothing to do")
+                note(f"demo library: {named_path(target)} — already built ({detail}); "
+                     f"nothing to do")
                 demo_index = target
             elif state in ("foreign", "other_backend"):
                 why = (f"its transcripts were embedded by another backend ({detail}), and a "
                        f"second index beside them would not be this one" if state ==
                        "other_backend" else detail)
-                problem(f"{target} is not built over: {why}. Move it aside to build "
+                problem(f"{named_path(target)} is not built over: {why}. Move it aside to build "
                         f"{label} there.")
                 demo_missed = True
             elif dry:
                 will_build = True
-                plan(f"build {label} ({len(wanted)} books, {ESTIMATE[which]}) into {target}: "
+                plan(f"build {label} ({len(wanted)} books, {ESTIMATE[which]}) into "
+                     f"{named_path(target)}: "
                      f"{command('scripts/ingest_demo_corpus.py' if full else 'scripts/ingest_demo_corpus.py --starter')}"
                      f" --backend {embed} --cache-dir {quoted(demo_cache())}, with "
                      f"LIBRARY_DB_PATH={quoted(target)}")
             else:
-                note(f"demo library: building {label} into {target}"
+                note(f"demo library: building {label} into {named_path(target)}"
                      + (f" ({detail} so far)" if state == "partial" else "")
                      + f" — {ESTIMATE[which]}; safe to interrupt and resume")
                 status = build_demo(target, embed, full, demo_cache())
@@ -976,8 +996,8 @@ def knowable_closing(index: Path, reader: bool, embed: str) -> tuple[int, list[s
                                           if k != "no_key"]
     report = check_ledger(lancedb.connect(index), [f"transcripts_{embed}", f"cards_{embed}"])
     if not report.ok:
-        return preflight.EXIT_NOT_READY, [f"the ledger and the index at {index} disagree "
-                                          f"(`ayl doctor` lists where)"]
+        return preflight.EXIT_NOT_READY, [f"the ledger and the index at {named_path(index)} "
+                                          f"disagree (`ayl doctor` lists where)"]
     return 0, []
 
 
@@ -1012,7 +1032,8 @@ def next_steps(demo_index: Path | None, llm: str, reader_index: Path) -> None:
     before a research question has them wait minutes on the local model."""
     say("Next steps:")
     say(f"  {command('ayl add ~/books')}")
-    say(f"      index your own .txt / .md / .epub / .pdf books into {reader_index}, then ask")
+    say(f"      index your own .txt / .md / .epub / .pdf books into {named_path(reader_index)}, "
+        f"then ask")
     say("      a catalogue question first, then a research one:")
     say(f"      {command('ayl ask')} \"{CATALOGUE_QUESTION}\"")
     say(f"      {command('ayl ask')} \"...\"")

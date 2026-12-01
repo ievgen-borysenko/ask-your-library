@@ -116,7 +116,7 @@ def report_environment(index_only: bool = False, db_path: Path | None = None,
     shown = list(problems)
     if doctor and db_path is None and "no_db" in kinds and config.db_path_persists():
         shown = [p for p, kind in zip(problems, kinds) if kind != "no_db"]
-        cli.say(t("doctor_empty_index", path=config.DB_CHOICE.path,
+        cli.say(t("doctor_empty_index", path=home.shown_path(config.DB_CHOICE.path),
                   add=hints.command("ayl add")))
     if shown:
         cli.say(t("pf_header"), error=True)
@@ -161,7 +161,7 @@ VERB_FLAGS = {"--doctor": "ayl doctor", "--backup": "ayl backup",
 # `--force` means to `--restore` AND to `--rebuild` — half a paragraph about
 # something else under `ayl restore`.
 DB_HELP = (f"the LanceDB directory to work on (default: LIBRARY_DB_PATH, else "
-           f"$AYL_HOME/index; now {DB_PATH})")
+           f"$AYL_HOME/index; now {home.shown_path(DB_PATH)})")
 BACKEND_HELP = ("the embedding backend, which selects the table suffix "
                 f"(default: EMBED_BACKEND, now {EMBED_BACKEND})")
 HATCH = ("Anything after a bare `--` is passed to the ingest command verbatim, "
@@ -315,9 +315,9 @@ def run_doctor(rest: list[str]) -> int:
     # whichever rule chose it, or --db (ADR-032) — is the preflight's problem,
     # reported below.
     if db is None:
-        cli.say(f"index: {DB_CHOICE.path} — {DB_CHOICE.reason}")
+        cli.say(f"index: {home.shown_path(DB_CHOICE.path)} — {DB_CHOICE.reason}")
     else:
-        cli.say(f"index: {db} — named with --db")
+        cli.say(f"index: {home.shown_path(db)} — named with --db")
     problems = report_environment(db_path=db, backend=args.backend, doctor=True)
     kinds = getattr(problems, "kinds", ())
     if "index_in_checkout" in kinds or (db is None and "no_db" in kinds

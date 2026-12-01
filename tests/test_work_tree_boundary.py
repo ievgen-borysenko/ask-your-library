@@ -1749,6 +1749,81 @@ def test_the_scripts_refusals_never_print_a_protected_value(tmp_path, monkeypatc
     assert list(cache.iterdir()) == [cache / ".git"]
 
 
+def _moved_home(machine, monkeypatch, home_path: Path) -> None:
+    """`machine`'s AYL_HOME, its config.env and its default index moved to
+    `home_path`: a folder whose name holds the protected value, as a `.env`
+    interpolating a key into AYL_HOME would make it."""
+    machine.home = home_path
+    monkeypatch.setattr(config, "AYL_HOME", home_path)
+    monkeypatch.setattr(config, "HOME_CONFIG", home_path / "config.env")
+    use_choice(monkeypatch, config.DbPathChoice(home_path / "index", 3, "the default"))
+
+
+@pytest.mark.parametrize("dry", [True, False], ids=["--dry-run", "a real run"])
+def test_ayl_init_never_prints_a_protected_value_in_a_path(machine, monkeypatch, capsys, canary,
+                                                          dry):
+    """Found by the re-review: `ayl init` printed `would write <config.env>`,
+    `your index:`, the demo library's folder and the closing commands with
+    the paths as they were. Each now goes through `home.shown_path` (or
+    `shown_quoted` in a command), so a path that holds a protected value is
+    named by a fixed phrase, and a command carrying it does not parse."""
+    _moved_home(machine, monkeypatch, machine.tmp / f"home-{canary}")
+    machine.check_status = 0
+    assert run_init(*(("--dry-run",) if dry else ()), "--demo") == 0
+    captured = capsys.readouterr()
+    assert canary not in captured.out + captured.err
+    assert home.NOT_SHOWN in captured.out
+    assert f"={home.NOT_SHOWN}" in captured.out or dry, "the demo's ask line, unquoted"
+
+
+def test_ayl_init_s_lines_are_as_before_without_a_protected_value(machine, monkeypatch, capsys):
+    """The other half: with no protected value in them the paths read as
+    they did."""
+    assert run_init("--dry-run", "--demo") == 0
+    out = capsys.readouterr().out
+    assert f"write {machine.home / 'config.env'} (mode 0600)" in out
+    assert f"your index: {machine.home / 'index'} — " in out
+    assert home.NOT_SHOWN not in out
+
+
+@pytest.mark.parametrize("clause", [1, 3], ids=["LIBRARY_DB_PATH", "the default under AYL_HOME"])
+def test_ayl_doctor_and_ayl_books_never_print_a_protected_value_in_a_path(
+        machine, monkeypatch, capsys, canary, clause):
+    """`ayl doctor`'s `index:` line, its empty-index line, the preflight's
+    `Database not found:` and the ledger half's `no index at`, and `ayl
+    books`, which prints the same preflight: none prints the index's path
+    when it holds a protected value."""
+    if clause == 1:
+        use_choice(monkeypatch, config.DbPathChoice(machine.tmp / f"lib-{canary}" / "index", 1,
+                                                    "LIBRARY_DB_PATH is set"))
+        monkeypatch.setattr(config, "setting_source", lambda name: "exported")
+    else:
+        _moved_home(machine, monkeypatch, machine.tmp / f"home-{canary}")
+    monkeypatch.setattr(ayl, "DB_CHOICE", config.DB_CHOICE)    # its import-time copy
+    assert ayl.main(["doctor"]) != 0
+    assert ayl.main(["doctor", "--db", str(machine.tmp / f"other-{canary}")]) != 0
+    assert ayl.main(["books"]) != 0
+    captured = capsys.readouterr()
+    assert canary not in captured.out + captured.err
+    assert captured.out.count(f"index: {home.NOT_SHOWN}") == 2
+    assert home.NOT_SHOWN in captured.err
+
+
+def test_the_help_s_index_and_the_ask_line_never_print_a_protected_value(tmp_path, canary):
+    """`--db`'s help names the configured index, decided at import; and `ayl
+    add`'s closing `LIBRARY_DB_PATH=... ayl ask` line carries the path in a
+    command."""
+    child = run_fresh("import sys\nfrom ask_your_library import ayl\n"
+                      "sys.exit(ayl.main(['doctor', '--help']))", check=False,
+                      LIBRARY_DB_PATH=str(tmp_path / f"lib-{canary}" / "index"),
+                      AYL_TEST_CANARY_TOKEN=canary)
+    assert child.returncode == 0, child.stderr
+    assert canary not in child.stdout + child.stderr
+    assert home.NOT_SHOWN in " ".join(child.stdout.split())     # argparse wraps the help
+    line = add_folder.ask_line(tmp_path / f"lib-{canary}" / "index", named=True)
+    assert canary not in line and line.startswith(f"LIBRARY_DB_PATH={home.NOT_SHOWN} ")
+
+
 def _load_shelf():
     """The script, loaded the way tests/test_tech_shelf.py loads it."""
     import importlib.util

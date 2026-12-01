@@ -67,7 +67,10 @@
   `$AYL_HOME/config.env` or `the project's .env` when its path holds a protected value, and the
   refusals and override lines of the work-tree boundary (the old defaults' moves and notices
   included) name the kind of file and its setting instead of a path that, or whose `AYL_HOME` or
-  own setting, holds one (`home.screened`). `ayl init` and the
+  own setting, holds one (`home.screened`). The report lines of `ayl doctor`, `ayl books`, `ayl
+  init`, `ayl add` and the preflight that name an index or a configuration file (`index:`,
+  `Database not found:`, `your index:`, `would write`) say `(path not shown: ...)` in place of
+  such a path (`home.shown_path`). `ayl init` and the
   configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or
   `LLM_REASONING` either, nor of a numeric setting, whether it does not parse or parses and is out
   of range (`MAX_CLARIFY_CANDIDATES` above 5, a `CHAPTER_SCAN_CHARS` below `CHAPTER_HIT_CHARS`):

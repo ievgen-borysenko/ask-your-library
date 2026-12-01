@@ -41,6 +41,7 @@ does not track.
 """
 import os
 import secrets
+import shlex
 import sys
 from pathlib import Path
 
@@ -226,6 +227,29 @@ def screened(line: str, instead: str, *paths, kind: str | None = None) -> str:
     variable = OVERRIDES.get(kind, OVERRIDES[None])[1]
     raw = tuple(os.environ.get(name) or "" for name in (variable, "AYL_HOME") if name)
     return instead if protected.holds_protected((*map(str, paths), *raw)) else line
+
+
+# What a report line prints in place of a path it may not print (`shown_path`):
+# in parentheses, so a command it lands in is a shell syntax error and nothing
+# runs, rather than a command over a folder named after this sentence.
+NOT_SHOWN = "(path not shown: it holds the value of a protected setting)"
+
+
+def shown_path(path, kind: str | None = "index") -> str:
+    """`path` as a report line prints it — `ayl doctor`'s `index:`, the
+    preflight's, `ayl init`'s — or `NOT_SHOWN` when the path, or the raw
+    AYL_HOME or the kind's own variable, holds a protected value: the rule of
+    `screened`, for a line that keeps the rest of its sentence and names only
+    one path. Readable as before whenever no protected value is in it."""
+    return screened(str(path), NOT_SHOWN, path, kind=kind)
+
+
+def shown_quoted(path, kind: str | None = "index") -> str:
+    """`shown_path`, shell-quoted for a command the reader copies; `NOT_SHOWN`
+    is left unquoted, so the copied command fails to parse instead of running
+    over a folder named after it."""
+    shown = shown_path(path, kind)
+    return NOT_SHOWN if shown == NOT_SHOWN else shlex.quote(shown)
 
 
 def private_dir(*parts: str) -> Path:
