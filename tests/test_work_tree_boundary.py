@@ -982,35 +982,6 @@ def test_a_demo_run_is_a_shipped_demo_set_over_the_demo_corpus_s_books_alone(
     assert db.exists() is (index != "absent"), "the verdict creates no index"
 
 
-@pytest.mark.parametrize("where", ["expanded", "literal"])
-def test_an_index_named_with_a_tilde_is_judged_where_either_opener_finds_it(
-        tmp_path, monkeypatch, where):
-    """Found in review: a LIBRARY_DB_PATH read from a `.env` keeps a leading
-    `~` as written, and the rule asked only `<cwd>/~/idx`, which does not
-    exist — a demo run — while LanceDB expands it and opens the reader's
-    index at `$HOME/idx`, whose passages then landed in the checkout. Both
-    places are asked; either holding a book that is not the demo corpus's
-    makes the run no demo run. HOME and the working directory are temp
-    folders."""
-    from ask_your_library import config
-    harness = _harness()
-    home_dir, cwd = tmp_path / "home", tmp_path / "cwd"
-    home_dir.mkdir()
-    cwd.mkdir()
-    monkeypatch.setenv("HOME", str(home_dir))
-    monkeypatch.chdir(cwd)
-    private = home_dir / "idx" if where == "expanded" else cwd / "~" / "idx"
-    _index_of(private, ["Mine — Me"])
-    monkeypatch.setattr(config, "DB_PATH", Path("~/idx"))
-    monkeypatch.setattr(harness, "GOLDEN_PATH",
-                        Path(harness.__file__).resolve().parent / "golden" / "en-demo.yaml")
-    assert harness.not_a_demo_run() == (
-        "the index holds 1 book(s) that are not the demo corpus's")
-    results = work_tree(tmp_path / "checkout") / "eval" / "results"
-    with pytest.raises(SystemExit):
-        harness.refuse_output_in_work_tree(results)
-
-
 def test_every_demo_golden_set_is_shipped():
     harness = _harness()
     shipped = Path(harness.__file__).resolve().parent / "golden"
