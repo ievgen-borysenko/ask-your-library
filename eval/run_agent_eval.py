@@ -90,7 +90,7 @@ GOLDEN_PATH = Path(os.environ.get("GOLDEN_PATH", Path(__file__).parent / "golden
 # The golden sets this checkout ships for the demo corpus (docs/evaluation.md;
 # en-tech.yaml is the engineer's shelf's, not the demo corpus's).
 DEMO_GOLDEN_SETS = ("en-demo.yaml", "en-demo-catalog.yaml", "en-demo-extended.yaml")
-_demo_verdicts: dict[tuple[str, str], str | None] = {}
+_demo_verdicts: dict[tuple[str, ...], str | None] = {}
 
 
 def not_a_demo_run() -> str | None:
@@ -107,6 +107,12 @@ def not_a_demo_run() -> str | None:
       by (`ingest.foreign.foreign_books`: every row and every ledger row,
       against every entry of `corpus/manifest.yaml`). An index folder that
       does not exist holds none; one that cannot be read is not shown to.
+      A leading `~` names two folders, and both are asked: LanceDB expands it
+      where it opens the index (`$HOME/...`), a file operation takes it
+      literally (`<cwd>/~/...`), and a LIBRARY_DB_PATH read from a `.env`
+      keeps it as written — the reason `config.refuse_index_in_work_tree`
+      judges both. Either one that is not the demo corpus's makes this no
+      demo run.
     Anything else is a run whose output may hold the reader's text: the
     documented custom-library mode (`GOLDEN_PATH=... LIBRARY_DB_PATH=...`),
     or a shipped set asked of the reader's own index — the one read when
@@ -115,29 +121,32 @@ def not_a_demo_run() -> str | None:
     once per golden set and index in a process."""
     from ask_your_library import config
     golden, index = Path(GOLDEN_PATH).resolve(), Path(config.DB_PATH)
-    key = (str(golden), str(index))
+    # Absolute, so the literal form's `~` is mid-path and no opener expands it.
+    forms = tuple(dict.fromkeys((index.absolute(), index.expanduser().absolute())))
+    key = (str(golden), *map(str, forms))
     if key not in _demo_verdicts:
-        _demo_verdicts[key] = _why_not_a_demo_run(golden, index)
+        _demo_verdicts[key] = _why_not_a_demo_run(golden, forms)
     return _demo_verdicts[key]
 
 
-def _why_not_a_demo_run(golden: Path, index: Path) -> str | None:
+def _why_not_a_demo_run(golden: Path, indexes: tuple[Path, ...]) -> str | None:
     shipped = Path(__file__).resolve().parent / "golden"
     if golden not in {(shipped / name).resolve() for name in DEMO_GOLDEN_SETS}:
         return "the golden set (GOLDEN_PATH) is not one this checkout ships for the demo corpus"
-    if not index.exists():
-        return None
-    try:
-        import lancedb
-        manifest = yaml.safe_load((Path(__file__).resolve().parents[1] / "corpus"
-                                   / "manifest.yaml").read_text(encoding="utf-8"))
-        keys = {book_key(entry["title"], entry["author"])
-                for entry in manifest["books"] + manifest["canaries"]}
-        foreign = foreign_books(lancedb.connect(str(index)), keys)
-    except Exception as error:
-        return f"the index could not be read to tell ({type(error).__name__})"
-    if foreign:
-        return f"the index holds {len(foreign)} book(s) that are not the demo corpus's"
+    for index in indexes:
+        if not index.exists():
+            continue
+        try:
+            import lancedb
+            manifest = yaml.safe_load((Path(__file__).resolve().parents[1] / "corpus"
+                                       / "manifest.yaml").read_text(encoding="utf-8"))
+            keys = {book_key(entry["title"], entry["author"])
+                    for entry in manifest["books"] + manifest["canaries"]}
+            foreign = foreign_books(lancedb.connect(str(index)), keys)
+        except Exception as error:
+            return f"the index could not be read to tell ({type(error).__name__})"
+        if foreign:
+            return f"the index holds {len(foreign)} book(s) that are not the demo corpus's"
     return None
 
 

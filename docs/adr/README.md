@@ -1937,7 +1937,8 @@ inputs, not the reader's books. A run is over the demo corpus alone when both ho
 ships for the demo corpus (`eval/golden/en-demo*.yaml`), and the index holds no book that is not
 the demo corpus's, by the rule `ayl init` tells a demo library by (`ingest.foreign.foreign_books`,
 rows and ledger, against `corpus/manifest.yaml`; a missing index holds none, an unreadable one is
-not shown to). Such a run writes its scratchpads with `scratch_sink=None`. Any other run — the
+not shown to, and a leading `~` is asked both where LanceDB expands it and where a file
+operation takes it literally). Such a run writes its scratchpads with `scratch_sink=None`. Any other run — the
 documented custom-library mode (`GOLDEN_PATH=... LIBRARY_DB_PATH=...`), or a shipped set asked of
 the reader's own index — writes the reader's passages, so its results directory is a sink (kind
 `eval`): `run_agent_eval.py`, `run_ablation.py` and `run_plan_eval.py` refuse it inside a work
