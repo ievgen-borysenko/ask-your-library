@@ -875,6 +875,39 @@ def card_files(cards_dirs: list[Path]) -> list[Path]:
     return cards
 
 
+def refuse_local_cards_in_this_repository(cards: list[Path]) -> None:
+    """The licence rule of `fetch_tech_shelf.refuse_in_this_repository`, at
+    the index: no model-written card of a NoDerivatives work lands inside this
+    repository or another work tree of it, and an index row holds the card's
+    text as surely as the card file does. So a local card is never written
+    into an index that `home.in_repository` places here, whatever
+    AYL_ALLOW_WORK_TREE says: the override is the reader's consent about their
+    own text, not the licensor's.
+
+    A local card is one whose front matter says `card_kind: local`, or any
+    card read from outside this repository, which is where the shelf keeps
+    them ($AYL_HOME/cards/tech) and where a card's front matter is the
+    reader's to change. The index is judged as `config.refuse_index_in_work_tree`
+    judges it: a leading `~` of LIBRARY_DB_PATH names two folders (the literal
+    one and `$HOME`'s, which `lancedb.connect` opens), and either here
+    refuses. The message names the setting, never a path."""
+    from ask_your_library.home import in_repository
+
+    given = Path(DB_PATH)
+    if not any(in_repository(each, REPO) for each in {given, given.expanduser()}):
+        return
+    local = [path for path in cards if not in_repository(path, REPO)
+             or parse_frontmatter(path.read_text(encoding="utf-8"))[0].get("card_kind") == "local"]
+    if local:
+        sys.exit(f"refusing to write {len(local)} local card(s) into an index inside this "
+                 f"repository or another work tree of it (LIBRARY_DB_PATH): a local card — "
+                 f"`card_kind: local`, or any card read from outside this repository — is never "
+                 f"written here, card file or index row; the licence boundary is the repository. "
+                 f"AYL_ALLOW_WORK_TREE=1 does not apply: it is consent about your own text, not "
+                 f"the licensor's. Point LIBRARY_DB_PATH at an index outside this repository and "
+                 f"its work trees.")
+
+
 def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
                        only: set[str] | None = None) -> None:
     """Rebuild this index's cards table from folders of `*.md` cards.
@@ -902,6 +935,7 @@ def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
         cards = [path for path in cards if path.stem in only]
     if not cards:
         sys.exit(f"no cards in {where} — generate them first")
+    refuse_local_cards_in_this_repository(cards)
     embedder = get_embedder(backend)
     db = lancedb.connect(DB_PATH)
     name = f"cards_{backend}"
@@ -1164,6 +1198,11 @@ def main(argv: list[str] | None = None) -> None:
                          "cards built only on this machine, together with its own "
                          "LIBRARY_DB_PATH)")
     args = ap.parse_args(argv)
+    if args.stage == "cards" and args.cards_dir:
+        # The licence rule first, as the shelf orders it: an index inside this
+        # repository is told it, not to set an override that would not help.
+        # The cards stage judges it again over the cards it actually writes.
+        refuse_local_cards_in_this_repository(card_files(args.cards_dir))
     try:
         # The old-default notice, or the refusal of an index inside a git work
         # tree, whatever chose its path (ADR-032): after parsing, so --help

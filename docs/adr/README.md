@@ -1913,7 +1913,11 @@ case-insensitive file system, or a symlinked alias, is still this repository) â€
 whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
 (`fetch_tech_shelf.refuse_in_this_repository`, run before the shared check in `local_cards_dir`,
 `card_path` and `write_card`, so a reader there is told this rule, not to set an override that would
-not help). The override is the reader's consent about their own text in a work tree of their own;
+not help). An index row holds a card's text as much as the card file does, so the cards stage of
+`ingest_demo_corpus.py` judges the same rule at the index: no local card (`card_kind: local`, or any
+card read from outside this repository, where local cards are kept) is ingested into an index inside
+it, checked before the shared refusal and again before the write, in both folders a leading `~` of
+`LIBRARY_DB_PATH` names. The override is the reader's consent about their own text in a work tree of their own;
 the licence boundary is the repository, and that consent cannot be given for the work's licensor in
 the project's public repository. In a work tree of any other repository the override lets a local
 card through like every other sink. The writer makes the same check itself (`home.write_private` with `forbid_under`),

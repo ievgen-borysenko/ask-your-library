@@ -1434,6 +1434,111 @@ def test_a_local_card_in_an_unrelated_repository_passes_with_the_override(tmp_pa
     assert capsys.readouterr().err.count(NOTE + "the local cards at") == 1
 
 
+def _a_card(folder: Path, kind: str) -> Path:
+    """A card the cards stage reads, with the `card_kind:` the shelf writes."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "demo-work.md"
+    path.write_text(f"---\ncard_kind: {kind}\n---\n# A Work — Someone\n\n## Plot\n\n- a thing\n",
+                    encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def a_shelf_repository(tmp_path, monkeypatch):
+    """The ingest script with its repository moved to a work tree under
+    tmp_path and an embedder that fails the test if it is ever reached: a
+    refusal comes before anything is embedded or opened."""
+    from test_ingest_demo_ledger import demo
+
+    repository = work_tree(tmp_path / "shelf-checkout")
+    monkeypatch.setattr(demo, "REPO", repository)
+
+    def no_embedder(backend):
+        raise AssertionError("the cards were about to be embedded")
+    monkeypatch.setattr(demo, "get_embedder", no_embedder)
+    return demo, repository
+
+
+@pytest.mark.parametrize("override", ["", "1"], ids=["without the override", "with it"])
+@pytest.mark.parametrize("card", ["says card_kind local", "read from outside the repository"])
+def test_a_local_card_is_never_ingested_into_an_index_in_this_repository(
+        tmp_path, monkeypatch, a_shelf_repository, override, card):
+    """Found by the first-pass review: the shelf refuses a local card FILE in
+    this repository, but `ingest_demo_corpus.py --stage cards --cards-dir
+    $AYL_HOME/cards/tech` with LIBRARY_DB_PATH inside it, and the override
+    set, wrote the card's text into an index there. An index row is the
+    card's text as much as the file is, so the licence rule is judged at the
+    index too, whatever the override says; and the message names the setting,
+    not the index's path or the cards'."""
+    demo, repository = a_shelf_repository
+    index = repository / "data" / "lancedb"
+    monkeypatch.setattr(demo, "DB_PATH", index)
+    monkeypatch.setenv(OVERRIDE, override)
+    if card == "says card_kind local":
+        cards = _a_card(repository / "corpus-tech" / "cards", "local").parent
+    else:
+        cards = _a_card(tmp_path / "ayl" / "cards" / "tech", "shared").parent
+    with pytest.raises(SystemExit) as refused:
+        demo.ingest_cards_table("ollama", [cards])
+    message = str(refused.value.code)
+    assert "the licence boundary is the repository" in message
+    assert f"{OVERRIDE}=1 does not apply" in message and "LIBRARY_DB_PATH" in message
+    assert str(tmp_path) not in message
+    assert not index.exists()
+
+
+@pytest.mark.parametrize("spelled", ["expanded", "literal"])
+def test_a_tilde_index_is_judged_in_both_of_its_folders_for_local_cards(
+        tmp_path, monkeypatch, a_shelf_repository, spelled):
+    """LIBRARY_DB_PATH keeps a leading `~` literal: `lancedb.connect` opens it
+    under $HOME, a file operation under the working directory. Either one in
+    this repository refuses, as `config.refuse_index_in_work_tree` judges it."""
+    demo, repository = a_shelf_repository
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("HOME", str(repository if spelled == "expanded" else elsewhere))
+    monkeypatch.chdir(elsewhere if spelled == "expanded" else repository)
+    monkeypatch.setattr(demo, "DB_PATH", Path("~") / "index")
+    monkeypatch.setenv(OVERRIDE, "1")
+    cards = _a_card(tmp_path / "ayl" / "cards" / "tech", "local").parent
+    with pytest.raises(SystemExit, match="the licence boundary is the repository"):
+        demo.ingest_cards_table("ollama", [cards])
+    assert not (repository / "index").exists() and not (repository / "~").exists()
+
+
+def test_the_cards_stage_says_the_licence_rule_before_the_shared_refusal(
+        tmp_path, monkeypatch, a_shelf_repository):
+    """Without the override, the index inside a work tree would first be
+    refused by the shared check, which advises setting the override; for local
+    cards that could only lead to the licence refusal. So `main` says the
+    licence rule first, as the shelf's own check does."""
+    demo, repository = a_shelf_repository
+    monkeypatch.setattr(demo, "DB_PATH", repository / "data" / "lancedb")
+    monkeypatch.setattr(demo, "CARDS_DIR", repository / "corpus" / "cards")    # its --help
+
+    def shared_check():
+        raise AssertionError("the shared check came first")
+    monkeypatch.setattr(demo, "confirm_db_path", shared_check)
+    cards = _a_card(tmp_path / "ayl" / "cards" / "tech", "local").parent
+    with pytest.raises(SystemExit, match="the licence boundary is the repository"):
+        demo.main(["--stage", "cards", "--cards-dir", str(cards)])
+
+
+def test_committed_cards_into_this_repository_and_local_ones_elsewhere_pass(
+        tmp_path, monkeypatch, a_shelf_repository):
+    """The other half: a committed card read from inside the repository is no
+    local card, and a local card into an index outside it is the reader's own
+    business; neither is refused by the licence rule."""
+    demo, repository = a_shelf_repository
+    shared = _a_card(repository / "corpus-tech" / "cards", "shared")
+    structure = _a_card(repository / "corpus" / "cards", "structure")
+    local = _a_card(tmp_path / "ayl" / "cards" / "tech", "local")
+    monkeypatch.setattr(demo, "DB_PATH", repository / "data" / "lancedb")
+    assert demo.refuse_local_cards_in_this_repository([shared, structure]) is None
+    monkeypatch.setattr(demo, "DB_PATH", tmp_path / "ayl-tech")
+    assert demo.refuse_local_cards_in_this_repository([shared, structure, local]) is None
+
+
 def test_the_repository_a_work_tree_belongs_to_is_its_shared_git_directory(tmp_path):
     """`home.git_common_dir` and `home.in_repository` on the layouts git
     makes: a main checkout, a linked worktree, a submodule-like `.git` file
