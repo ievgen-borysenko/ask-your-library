@@ -728,6 +728,28 @@ def test_backup_destination_inside_a_work_tree_is_refused_before_anything_is_wri
     assert not (repo / "backups").exists()
 
 
+def test_backup_of_an_index_inside_a_work_tree_is_refused_through_the_api(
+        built, tmp_path, monkeypatch):  # noqa: F811
+    """Found in review: the command line refused an index inside a work tree
+    in its preflight, and `backup()` itself did not, though it takes the
+    lock beside the index and finishes its interrupted rebuilds, both writes
+    there. It now judges the index as `restore()` does, before the lock: a
+    direct call is refused with nothing written, and passes with the
+    override."""
+    import shutil
+
+    from ask_your_library.ingest.lock import lock_path
+
+    repo = work_tree(tmp_path / "notes")
+    shutil.copytree(tmp_path / "db", repo / "idx")
+    with pytest.raises(BackupError, match="inside the git work tree"):
+        backup(repo / "idx", tmp_path / "backups")
+    assert not (tmp_path / "backups").exists()
+    assert not lock_path(repo / "idx").exists(), "no lock was taken beside it"
+    monkeypatch.setenv(OVERRIDE, "1")
+    assert (backup(repo / "idx", tmp_path / "backups") / "MANIFEST.json").is_file()
+
+
 def test_backup_destination_passes_with_the_override(built, tmp_path, capsys,  # noqa: F811
                                                      allow):
     repo = work_tree(tmp_path / "notes")

@@ -280,6 +280,14 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     db_path = Path(db_path)
     if not db_path.exists():
         raise BackupError(f"no index at {shown_path(db_path)} — nothing to back up")
+    # The index itself, as `restore` judges it (ADR-032): a backup takes its
+    # lock beside it and finishes its interrupted rebuilds, which write it, so
+    # one inside a work tree is refused here for every caller, the command
+    # line's preflight or not, before the lock or anything else is written.
+    try:
+        refuse_index_in_work_tree(db_path)
+    except WorkTreeRefusal as error:
+        raise BackupError(str(error)) from None
     dest = Path(dest)
     # A destination inside the index is a copy of a directory into itself:
     # `copytree` would race its own output, and at best the backup would
