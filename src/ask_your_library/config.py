@@ -56,11 +56,13 @@ def _shown(path: Path, made_from: str | None, label: str) -> str:
     included — and a `.env` may interpolate a key into AYL_HOME; the path is
     normalised on the way (`Path` collapses `//` and `/./`), so the raw value
     is judged as well as the printed path (`protected.holds_protected`, the
-    rule that command prints every line by: in the raw value a protected value
-    of any length is found anywhere, in the path a short one only as a token).
+    rule that command prints every line by: a protected value of any length,
+    found anywhere in either). The project's `.env` has no such setting: it is
+    found from the working directory, and its path is judged as it is, so a
+    folder whose name holds a protected value is not printed either.
     Compare-only."""
     raw = (os.environ.get(made_from) or "") if made_from else ""
-    return label if protected.holds_protected((str(path),), (raw,)) else str(path)
+    return label if protected.holds_protected((str(path), raw)) else str(path)
 
 
 def _unreadable(shown: str, error: Exception) -> None:

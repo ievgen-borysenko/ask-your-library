@@ -43,13 +43,15 @@
   setting it was made from as well as by what it prints: an endpoint is printed as its scheme and
   host, and a path made from `AYL_HOME` or `LIBRARY_DB_PATH` (the header, a `config.env` source,
   the index) normalised (`//` and `/./` collapsed, `..` resolved), so either could hold part of a
-  key and not the whole one. A value shorter than four characters is found anywhere in those raw
-  values, where an interpolation lands joined to its text (`model8zQ`), and as a token of its own
-  in the printed line (`model-8zQ`), not only as a whole field: a row whose raw value holds one by
-  chance is hidden too. `true`, `false`, `yes`, `no`, `on`, `off`, `0` and `1` are never matched,
-  so `TOKENIZERS_PARALLELISM=false` hides no row. The error a malformed or
-  unreadable `config.env` stops every command with, before any check runs, names the file
-  `$AYL_HOME/config.env` when `AYL_HOME` holds a protected value. `ayl init` and the
+  key and not the whole one. A protected value of any length is found anywhere, in the printed
+  line as in those raw values: a PIN joined to an interpolated model name (`model8zQ`) or to the
+  name of the folder the project `.env` was found in (`dir8zQx`) hides the line. The cost is
+  accepted: a one- to three-character value turns up in many lines by chance and hides each of
+  them, which never prints a value. Only a variable's name exempts it — `TOKENIZERS_PARALLELISM`
+  and zsh's `KEYTIMEOUT` are switches — and no value does, so a password that is literally
+  `false` is protected like any other. The error a malformed or unreadable `config.env` or
+  project `.env` stops every command with, before any check runs, names the file
+  `$AYL_HOME/config.env` or `the project's .env` when its path holds a protected value. `ayl init` and the
   configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or
   `LLM_REASONING` either, nor of a numeric setting, whether it does not parse or parses and is out
   of range (`MAX_CLARIFY_CANDIDATES` above 5, a `CHAPTER_SCAN_CHARS` below `CHAPTER_HIT_CHARS`):

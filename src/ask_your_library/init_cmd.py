@@ -490,14 +490,14 @@ def held_back(line: str, instead: str, made_from: tuple[str, ...] = ()) -> str:
     whose NAME carries a part of `protected.NAME_PARTS`, whatever row it is
     in — and otherwise `instead`, a constant that names only the setting.
     The rule is `protected.holds_protected`, the one `config` judges the paths
-    in its import-time errors by: in the line, a value of `protected.MATCH_MIN`
-    characters or more is looked for anywhere and a shorter one as a delimited
-    token; in the raw values the line was made from, any value anywhere, so an
-    interpolated PIN is found joined to its text (`model8zQ`). Values no
-    credential has — `true`, `false`, `yes`, `no`, `on`, `off`, `0`, `1`, any
-    case — are not matched, so a `TOKENIZERS_PARALLELISM=false` hides no row.
-    The accepted cost: a row whose raw input holds a one- to three-character
-    protected value anywhere is hidden, even by chance.
+    in its import-time errors by: a protected value of any length, looked for
+    anywhere in the line and in the raw values it was made from, so a PIN is
+    found joined to a folder's name or to an interpolated model name
+    (`model8zQ`). Only variables named in `protected.NOT_SECRET_NAMES` —
+    switches such as `TOKENIZERS_PARALLELISM` — are not protected; no value
+    is exempt by what it looks like. The accepted cost: a one- to
+    three-character protected value turns up in many lines by chance, and
+    every such line is hidden — which hides rows and never prints a value.
 
     It compares and nothing else: no protected value is returned, kept or
     substituted into anything, so a value that turns up in an unexpected
@@ -512,7 +512,7 @@ def held_back(line: str, instead: str, made_from: tuple[str, ...] = ()) -> str:
     dropped, `..` resolved). Either can print part of a protected value that
     the line no longer holds whole; the raw value still holds all of it."""
     raw = tuple(os.environ.get(setting) or "" for setting in made_from)
-    return instead if protected.holds_protected((line,), raw) else line
+    return instead if protected.holds_protected((line, *raw)) else line
 
 
 def print_env_resolution() -> int:

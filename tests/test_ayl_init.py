@@ -790,8 +790,8 @@ def test_a_protected_value_is_not_printed_from_a_path_normalised_out_of_its_form
     so a protected value interpolated into AYL_HOME or LIBRARY_DB_PATH no
     longer matched the printed form, and parts of it were printed in the
     header, a `config.env` source label and the closing line. Each part is a
-    canary built here at run time, protected.MATCH_MIN characters or more,
-    and none of them is in either stream, whatever the normalisation did."""
+    canary built here at run time, and none of them is in either stream,
+    whatever the normalisation did."""
     import secrets
     parts = {name: "cnry" + secrets.token_hex(8) for name in ("a", "b")}
     value = shape.format(**parts)
@@ -829,9 +829,8 @@ ENV_RESOLUTION = ("from ask_your_library import ayl\n"
 
 
 def short_canary() -> str:
-    """A protected value shorter than protected.MATCH_MIN, built at run time: a
-    digit, a lower-case and an upper-case letter, the shape of the gate's
-    `8zQ`."""
+    """A protected value of three characters, built at run time: a digit, a
+    lower-case and an upper-case letter, the shape of the gate's `8zQ`."""
     import secrets
     import string
     return (secrets.choice(string.digits) + secrets.choice(string.ascii_lowercase)
@@ -864,15 +863,13 @@ def test_a_protected_value_is_not_printed_from_a_url_cut_to_its_host(tmp_path):
     ids=["inside-a-model", "whole-model", "url-host", "url-path", "joined-after",
          "joined-before", "joined-in-a-host"])
 def test_a_short_protected_value_is_not_printed_inside_a_row(tmp_path, setting, shape):
-    """Found by the merge gate: a protected value shorter than
-    protected.MATCH_MIN was matched only as a whole printed field, so
-    `MY_PIN_PASSWORD=8zQ` with `OLLAMA_LLM_MODEL=model-8zQ` printed it. Then,
-    found in review, matched only as a delimited token, so the same value
-    joined to its text (`model8zQ`, `8zQmodel`, `https://h8zQ.example`) was
-    printed still. An interpolation lands in the row's raw value, and there a
-    short value is now found anywhere; in the printed line, as a token. The
-    `url-path` case is cut out of the printed URL: only the raw value holds
-    it."""
+    """Found by the merge gate: a short protected value was matched only as
+    a whole printed field, so `MY_PIN_PASSWORD=8zQ` with
+    `OLLAMA_LLM_MODEL=model-8zQ` printed it. Then, found in review, matched
+    only as a delimited token, so the same value joined to its text
+    (`model8zQ`, `8zQmodel`, `https://h8zQ.example`) was printed still. A
+    protected value of any length is now found anywhere. The `url-path` case
+    is cut out of the printed URL: only the raw value holds it."""
     canary = short_canary()
     value = shape.format(v=canary)
     child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_PIN_PASSWORD=canary,
@@ -883,55 +880,86 @@ def test_a_short_protected_value_is_not_printed_inside_a_row(tmp_path, setting, 
     assert f"  {setting}: <row not shown: it holds a protected value>" in child.stdout
 
 
-def test_a_short_value_only_in_printed_text_not_made_from_it_must_be_a_token(tmp_path):
-    """The other side of that rule. The project `.env` is found from the
-    working directory, not made from a setting, so a short protected value
-    that appears by chance inside its folder's name — joined to the letters
-    around it — is judged in the printed line alone, as a token, and does not
-    hide the row whose source label it is; a row whose raw value holds it is
-    hidden. Here the canary is in the folder's name and in no setting the
-    rows were made from."""
+def test_a_short_protected_value_in_the_project_folder_s_name_is_not_printed(tmp_path):
+    """Found by the merge gate: the project `.env` is found from the working
+    directory, not made from a setting, and its path was judged as printed
+    text, where a short protected value had to be a delimited token — so a
+    PIN joined to a folder's name (`dir8zQx`) was printed in the header and
+    in the source label of every row the `.env` decided, and a test expected
+    it. A protected value of any length is found anywhere now: both lines
+    are held back. The canary is in the folder's name and in no setting."""
     canary = short_canary()
     project = tmp_path / f"dir{canary}x"
     project.mkdir()
     (project / ".env").write_text("OLLAMA_LLM_MODEL=llama3\n", encoding="utf-8")
     child = run_fresh(ENV_RESOLUTION, cwd=project, check=False, MY_PIN_PASSWORD=canary)
     assert child.returncode == 0, child.stderr
-    assert f"  OLLAMA_LLM_MODEL=llama3  [{project / '.env'}]" in child.stdout
-    assert "<row not shown" not in child.stdout
-    assert "Where each setting comes from, highest first: exported" in child.stdout
+    assert canary not in child.stdout and canary not in child.stderr
+    assert "Where each setting comes from: <line not shown: it holds a protected value>" in (
+        child.stdout)
+    assert "  OLLAMA_LLM_MODEL: <row not shown: it holds a protected value>" in child.stdout
 
 
-def test_a_switch_whose_name_looks_protected_hides_no_row(tmp_path):
-    """`TOKENIZERS_PARALLELISM=false` and zsh's `KEYTIMEOUT=1` are named like
-    credentials and hold values no credential has: they are not matched, so
-    the tracing rows that print `false` and the rows holding a `1` are
-    printed as they are."""
-    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, TOKENIZERS_PARALLELISM="false",
-                      KEYTIMEOUT="1", LANGCHAIN_TRACING_V2="false",
-                      OLLAMA_EMBED_MODEL="bge-m3:1")
+def test_an_unreadable_project_env_in_a_folder_holding_a_short_pin_is_named_by_its_role(
+        tmp_path):
+    """The same case on the import-time path: config.py refuses a project
+    `.env` it cannot read before any other check runs, and names it by its
+    path unless that path holds a protected value — of any length, anywhere,
+    a PIN joined to a folder's name included. Then it is `the project's
+    .env`. Without one, the path is printed."""
+    canary = short_canary()
+    project = tmp_path / f"dir{canary}x"
+    project.mkdir()
+    (project / ".env").write_bytes(b"\xff\xfe\x00")
+    child = run_fresh(ENV_RESOLUTION, cwd=project, check=False, MY_PIN_PASSWORD=canary)
+    assert child.returncode == 2
+    assert canary not in child.stdout and canary not in child.stderr
+    assert "error: the project's .env cannot be read (UnicodeDecodeError)" in child.stderr
+    assert "Traceback" not in child.stderr
+    plain = run_fresh(ENV_RESOLUTION, cwd=project, check=False)
+    assert plain.returncode == 2
+    assert f"error: {project / '.env'} cannot be read (UnicodeDecodeError)" in plain.stderr
+
+
+@pytest.mark.parametrize("name, hidden", [
+    ("TOKENIZERS_PARALLELISM", False), ("KEYTIMEOUT", False),
+    ("MY_SERVICE_PASSWORD", True), ("MY_API_KEY", True)])
+@pytest.mark.parametrize("value", ["false", "1"])
+def test_a_switch_is_known_by_its_name_and_never_by_its_value(tmp_path, name, hidden, value):
+    """`TOKENIZERS_PARALLELISM` and zsh's `KEYTIMEOUT` are named like
+    credentials and are switches: they are not protected, so the rows that
+    print `false` or hold a `1` are printed as they are. Found by the merge
+    gate: values like these were once exempt whatever variable held them, so
+    a password that is literally `false` printed inside `model-false`. The
+    same value under a credential's name is protected like any other."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, **{name: value},
+                      OLLAMA_LLM_MODEL=f"model-{value}", OLLAMA_EMBED_MODEL=f"bge-m3:{value}")
     assert child.returncode == 0, child.stderr
-    assert "  LANGCHAIN_TRACING_V2=false  [exported]" in child.stdout
-    assert "  OLLAMA_EMBED_MODEL=bge-m3:1  [exported]" in child.stdout
-    assert "<row not shown" not in child.stdout
+    for setting, shown in (("OLLAMA_LLM_MODEL", f"model-{value}"),
+                           ("OLLAMA_EMBED_MODEL", f"bge-m3:{value}")):
+        assert (f"  {setting}: <row not shown: it holds a protected value>" in child.stdout) is (
+            hidden)
+        assert (f"  {setting}={shown}  [exported]" in child.stdout) is not hidden
 
 
-@pytest.mark.parametrize("value, text, printed, raw", [
-    ("8zQ", "model-8zQ", True, True), ("8zQ", "model8zQ", False, True),
-    ("8zQ", "8zQx", False, True), ("8zQ", "8zQ", True, True), ("-8z", "model-8z", True, True),
-    ("/", "a/b", True, True), ("abcd", "xabcdx", True, True), (" 8zQ ", "model-8zQ", True, True),
-    ("8zQ", "https://h8zQ.example", False, True), ("8zQ", "model", False, False),
-    ("False", "x false y", False, False), ("1", "a 1 b", False, False),
-    ("   ", "a   b", False, False)])
-def test_what_counts_as_holding_a_protected_value(value, text, printed, raw):
-    """`protected.holds_protected`, the one rule. In printed text: four
-    characters or more anywhere, fewer as a token. In the raw values a text
-    was made from: anywhere, whatever the length. The value stripped as well
-    as set, and the values no credential has, never."""
+@pytest.mark.parametrize("value, text, held", [
+    ("8zQ", "model-8zQ", True), ("8zQ", "model8zQ", True), ("8zQ", "8zQx", True),
+    ("8zQ", "8zQ", True), ("-8z", "model-8z", True), ("/", "a/b", True),
+    ("abcd", "xabcdx", True), (" 8zQ ", "model-8zQ", True),
+    ("8zQ", "https://h8zQ.example", True), ("False", "x False y", True),
+    ("1", "a 1 b", True), ("   ", "a   b", True), ("8zQ", "model", False),
+    ("False", "x false y", False), ("", "anything", False)])
+def test_what_counts_as_holding_a_protected_value(value, text, held):
+    """`protected.holds_protected`, the one rule: a protected value — as set,
+    or stripped of surrounding whitespace — anywhere in a text, whatever its
+    length or its look; an empty one holds nothing. Only a variable's name
+    decides whether it is protected, so the same text is never held back for
+    a variable named like a setting or like a known switch."""
     from ask_your_library import protected
-    assert protected.holds_protected([text], environ={"MY_SECRET": value}) is printed
-    assert protected.holds_protected([], [text], environ={"MY_SECRET": value}) is raw
-    assert protected.holds_protected([text], [text], environ={"MY_SETTING": value}) is False
+    assert protected.holds_protected([text], environ={"MY_SECRET": value}) is held
+    assert protected.holds_protected(["", text], environ={"MY_PASSWORD": value}) is held
+    for name in ("MY_SETTING", "TOKENIZERS_PARALLELISM", "KEYTIMEOUT"):
+        assert protected.holds_protected([text], environ={name: value}) is False
 
 
 @pytest.mark.parametrize("content, said", [
