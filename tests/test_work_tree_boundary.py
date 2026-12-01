@@ -1262,13 +1262,14 @@ def test_a_card_folder_link_retargeted_into_this_repository_is_refused_by_the_wr
     assert list(inside.iterdir()) == [] and list(outside.iterdir()) == []
 
 
-def git_repository_with_a_linked_worktree(tmp_path) -> tuple[Path, Path]:
+def git_repository_with_a_linked_worktree(tmp_path, main_name: str = "shelf-main"
+                                          ) -> tuple[Path, Path]:
     """A real repository with one commit, and a linked worktree of it made by
     `git worktree add`: the main checkout's `.git` is a directory, the
     linked one's a file naming `.git/worktrees/<name>`, whose `commondir`
     leads back. The user's hooks and signing are switched off for the one
     commit, which a worktree needs."""
-    main, linked = tmp_path / "shelf-main", tmp_path / "shelf-linked"
+    main, linked = tmp_path / main_name, tmp_path / "shelf-linked"
     quiet = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
              "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
     subprocess.run(["git", "init", "-q", str(main)], check=True)
@@ -1346,6 +1347,56 @@ def test_the_repository_a_work_tree_belongs_to_is_its_shared_git_directory(tmp_p
     assert home.in_repository(main / ".git" / "worktrees" / "x", linked)
     assert not home.in_repository(alone / "card.md", main)
     assert not home.in_repository(tmp_path / "plain" / "card.md", main)
+
+
+@pytest.mark.parametrize("main_name", ["shelf\u2028main", "shelf\u2029main", "shelf\x85main",
+                                       "shelf\x0bmain", "shelf-main "],
+                         ids=["line-separator", "paragraph-separator", "next-line",
+                              "vertical-tab", "trailing-space"])
+def test_a_linked_worktree_is_told_by_the_path_git_follows(tmp_path, monkeypatch, main_name):
+    """Found by the merge gate: the `.git` file of a linked worktree was cut
+    by `splitlines()`, which splits at U+2028 and other characters a
+    folder's name may hold, and stripped of spaces git keeps — so with the
+    main checkout in such a folder, a sibling made by `git worktree add`
+    named a different git directory, counted as another repository, and the
+    override let a local card into it. Git takes off only the trailing line
+    end; so does `home.git_common_dir` now. A real worktree, made by git in
+    a folder with that name: the check is refused and the card not
+    written."""
+    main, linked = git_repository_with_a_linked_worktree(tmp_path, main_name)
+    assert main_name in (linked / ".git").read_text(encoding="utf-8")
+    assert home.git_common_dir(linked) == home.git_common_dir(main) == (main / ".git").resolve()
+    assert home.in_repository(linked / "ayl" / "cards" / "tech" / "card.md", main)
+    assert home.in_repository(main / "card.md", linked)
+    shelf = _load_shelf()
+    monkeypatch.setattr(shelf, "REPO", main)
+    monkeypatch.setattr(config, "AYL_HOME", linked / "ayl")
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository"):
+        shelf.card_path({"id": "demo-work", "cards": "local"})
+
+
+@pytest.mark.parametrize("held, parsed", [
+    (b"gitdir: {d}\r\n", True), (b"gitdir: {d}", True), (b"gitdir: {d}\n\n\r", True),
+    (b"gitdir: {d}\x00ignored\n", True), (b"gitdir:{d}\n", False), (b"gitdir: \n", False),
+    (b"Gitdir: {d}\n", False), (b"\ngitdir: {d}\n", False)],
+    ids=["crlf", "no-line-end", "several-line-ends", "nul", "no-space", "no-path",
+         "capital", "blank-first-line"])
+def test_a_git_file_is_parsed_the_way_git_parses_it(tmp_path, held, parsed):
+    """`gitdir: ` with its one space, then the path to the end of the file,
+    less the trailing `\r` and `\n` and anything after a NUL — git's
+    `read_gitfile`. Anything else is no work tree to git, and none here.
+    The `commondir` file is read the same way: here its path ends in a
+    space and holds a U+2028, and it is absolute."""
+    common = tmp_path / "common \u2028dir "
+    common.mkdir()
+    gitdir = tmp_path / "meta\u2028dir"
+    gitdir.mkdir()
+    (gitdir / "commondir").write_bytes(os.fsencode(str(common)) + b"\r\n")
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / ".git").write_bytes(held.replace(b"{d}", os.fsencode(str(gitdir))))
+    assert home.git_common_dir(tree) == (common.resolve() if parsed else None)
 
 
 def _load_shelf():

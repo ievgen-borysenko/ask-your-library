@@ -82,6 +82,18 @@ def git_work_tree_of(path: Path) -> Path | None:
     return None
 
 
+def _git_path_file(path: Path) -> str:
+    """What a git metadata file holds (`.git`'s `gitdir: <path>`, the path in
+    `commondir`), read the way git reads it: the bytes as they are, with only
+    the trailing line ends (`\n`, `\r`) taken off and nothing after a NUL —
+    no other whitespace stripped, no line split, so a path that holds a space
+    at either end or a Unicode line separator (U+2028) is the path git
+    follows. Decoded as the file system's names are
+    (`os.fsdecode`), so any byte a folder's name may hold comes back as it
+    was."""
+    return os.fsdecode(path.read_bytes().rstrip(b"\r\n").split(b"\0", 1)[0])
+
+
 def git_common_dir(tree: Path) -> Path | None:
     """The git directory every work tree of `tree`'s repository shares, resolved,
     or None when `tree` holds no `.git` that names one.
@@ -90,23 +102,25 @@ def git_common_dir(tree: Path) -> Path | None:
     file, `gitdir: <path>` (relative to the work tree), naming a folder under
     the main `.git/worktrees/`, whose `commondir` file names the shared one
     (relative to that folder). A submodule's `gitdir` has no `commondir`: it
-    is a repository of its own, and its own folder is the answer."""
+    is a repository of its own, and its own folder is the answer. Both files
+    are parsed as git parses them (`_git_path_file`): a `.git` file that does
+    not start with `gitdir: ` is no work tree to git, and none here."""
     marker = Path(tree) / ".git"
     try:
         if marker.is_dir():
             gitdir = marker
         elif marker.is_file():
-            first = (marker.read_text(encoding="utf-8").splitlines() or [""])[0]
-            if not first.startswith("gitdir:"):
+            held = _git_path_file(marker)
+            if not held.startswith("gitdir: ") or held == "gitdir: ":
                 return None
-            gitdir = Path(tree) / first[len("gitdir:"):].strip()
+            gitdir = Path(tree) / held[len("gitdir: "):]
         else:
             return None
         common = gitdir / "commondir"
         if common.is_file():
-            return (gitdir / common.read_text(encoding="utf-8").strip()).resolve()
+            return (gitdir / _git_path_file(common)).resolve()
         return gitdir.resolve()
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return None
 
 
