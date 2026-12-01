@@ -414,7 +414,9 @@ def _env(name: str, default: str) -> str:
 def _number(name: str, default: str, kind=int):
     """A numeric setting, parsed — refused without its value: a `.env` may
     interpolate anything into it, a key included, and `int()`'s and
-    `float()`'s own errors repeat the string they could not read."""
+    `float()`'s own errors repeat the string they could not read. Every
+    later check of a number here names its setting and its bounds and never
+    the number: a key may be digits (a PIN) and parse."""
     try:
         return kind(_env(name, default))
     except ValueError:
@@ -497,9 +499,11 @@ def _positive_int(name: str, default: str, unit: str = "characters", at_most: in
                   why_at_most: str = "") -> int:
     value = _number(name, default)        # a blank line in a copied .env means the default
     if value <= 0:
-        raise ValueError(f"{name} must be a positive number of {unit}, got {value}")
+        raise ValueError(f"{name} must be a positive number of {unit}; the value set is not "
+                         f"(not shown)")
     if at_most is not None and value > at_most:
-        raise ValueError(f"{name} must be at most {at_most} {unit}, got {value}{why_at_most}")
+        raise ValueError(f"{name} must be at most {at_most} {unit}{why_at_most}; the value set "
+                         f"is larger (not shown)")
     return value
 
 
@@ -518,11 +522,10 @@ CHAPTER_SCAN_CHARS = _positive_int("CHAPTER_SCAN_CHARS", "120000")
 if CHAPTER_SCAN_CHARS < CHAPTER_HIT_CHARS:
     # A scan narrower than the window is not a window at all: it would cut the
     # chapter before the match could be found in it, and then hand the cut text
-    # on as if it had been chosen. Refused with both numbers named, like every
-    # other misconfiguration here.
-    raise ValueError(f"CHAPTER_SCAN_CHARS ({CHAPTER_SCAN_CHARS}) must be at least "
-                     f"CHAPTER_HIT_CHARS ({CHAPTER_HIT_CHARS}): a window cannot be chosen "
-                     f"from less text than it shows")
+    # on as if it had been chosen. Refused with both settings named and
+    # neither number (`_number`).
+    raise ValueError("CHAPTER_SCAN_CHARS must be at least CHAPTER_HIT_CHARS: a window cannot be "
+                     "chosen from less text than it shows; the values set are not (not shown)")
 
 # --- loop budgets -------------------------------------------------------------
 # The measured numbers in the README are for the defaults; a change here is a
@@ -561,7 +564,8 @@ MAX_CLARIFY_CANDIDATES = _positive_int("MAX_CLARIFY_CANDIDATES", "5", unit="book
 def _non_negative_int(name: str, default: str) -> int:
     value = _number(name, default)        # a blank line in a copied .env means the default
     if value < 0:
-        raise ValueError(f"{name} must be 0 or a positive number of seconds, got {value}")
+        raise ValueError(f"{name} must be 0 or a positive number of seconds; the value set is "
+                         f"not (not shown)")
     return value
 
 

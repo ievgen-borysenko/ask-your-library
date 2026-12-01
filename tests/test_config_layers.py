@@ -209,6 +209,31 @@ def test_a_refused_setting_is_named_without_its_value(tmp_path, setting, refusal
     assert canary not in child.stderr and canary not in child.stdout
 
 
+@pytest.mark.parametrize("settings, refusal", [
+    ({"MAX_CLARIFY_CANDIDATES": "{n}"}, "MAX_CLARIFY_CANDIDATES must be at most 5 books"),
+    ({"MAX_STEPS": "-{n}"}, "MAX_STEPS must be a positive number of steps"),
+    ({"LLM_MAX_RETRIES": "-{n}"}, "LLM_MAX_RETRIES must be 0 or a positive number of seconds"),
+    ({"CHAPTER_HIT_CHARS": "{n}"}, "CHAPTER_SCAN_CHARS must be at least CHAPTER_HIT_CHARS"),
+    ({"CHAPTER_HIT_CHARS": "{n}0", "CHAPTER_SCAN_CHARS": "{n}"},
+     "CHAPTER_SCAN_CHARS must be at least CHAPTER_HIT_CHARS")],
+    ids=["above-its-bound", "not-positive", "negative", "scan-below-the-default-window",
+         "scan-below-the-window"])
+def test_a_number_that_parses_and_is_refused_is_named_without_its_value(tmp_path, settings,
+                                                                        refusal):
+    """Found by the merge gate: a range check and the cross-setting check
+    printed the number they refused (`got 685931`, `CHAPTER_SCAN_CHARS
+    (…)`), so a numeric key — a PIN — interpolated into a setting parsed,
+    failed the check and was printed. The canary is digits, built here at
+    run time, and set as the PIN too; it is in neither stream."""
+    import secrets
+    canary = str(10 ** 11 + secrets.randbelow(9 * 10 ** 11))
+    env = {name: value.format(n=canary) for name, value in settings.items()}
+    child = run_fresh(PROBE, cwd=tmp_path, check=False, PIN_PASSWORD=canary, **env)
+    assert child.returncode != 0
+    assert refusal in child.stderr and "(not shown)" in child.stderr
+    assert canary not in child.stderr and canary not in child.stdout
+
+
 @pytest.mark.parametrize("argv", [["doctor"], ["books"]])
 def test_a_preflight_does_not_print_an_embed_backend_it_cannot_use(tmp_path, argv):
     """Found in review: EMBED_BACKEND was read as it stood, and the preflight
