@@ -43,6 +43,7 @@ import os
 import secrets
 import shlex
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from ask_your_library import config, protected
@@ -578,10 +579,11 @@ def _lands_under(root: Path, folder: Path, directory: int | None) -> bool:
     return any(in_repository(where, root) for where in (folder, held) if where)
 
 
-def write_private(path: Path, text: str, kind: str | None = None,
+def write_private(path: Path, text: str | bytes | Iterable[bytes], kind: str | None = None,
                   forbid_under: Path | None = None) -> Path:
     """Write `text` to `path` under `AYL_HOME` without ever writing through
-    what is already there.
+    what is already there. `text` is a string (written as UTF-8), bytes, or
+    an iterable of byte blocks (a download streamed to the file).
 
     A fresh file is created in the validated folder (O_CREAT|O_EXCL|O_NOFOLLOW,
     through a descriptor of that folder), written, fsynced, and renamed over the
@@ -622,9 +624,15 @@ def write_private(path: Path, text: str, kind: str | None = None,
         handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600,
                          dir_fd=directory)
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
+            with os.fdopen(handle, "wb") as out:
                 handle = None
-                out.write(text)
+                if isinstance(text, str):
+                    out.write(text.encode("utf-8"))
+                elif isinstance(text, (bytes, bytearray)):
+                    out.write(text)
+                else:
+                    for block in text:
+                        out.write(block)
                 out.flush()
                 os.fsync(out.fileno())
         finally:

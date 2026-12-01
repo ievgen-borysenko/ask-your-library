@@ -59,9 +59,36 @@ def _hook(event, args):
             _writes.append((event, os.fsdecode(path)))
     elif event in ("os.mkdir", "os.rename", "os.replace", "os.remove", "os.rmdir",
                    "os.truncate", "shutil.rmtree", "shutil.copyfile"):
-        for value in args:
-            if isinstance(value, (str, bytes, os.PathLike)):
-                _writes.append((event, os.fsdecode(value)))
+        for value, folder in _with_folders(event, args):
+            _writes.append((event, _beside(os.fsdecode(value), folder)))
+
+
+# Which argument of an event is the folder descriptor (`dir_fd`) a relative
+# path in it is resolved against: a write through `home.write_private` names
+# its file relative to a descriptor of the folder, not to the working folder.
+_DIR_FDS = {"os.mkdir": {0: 2}, "os.remove": {0: 1}, "os.rmdir": {0: 1},
+            "shutil.rmtree": {0: 1}, "os.rename": {0: 2, 1: 3}, "os.replace": {0: 2, 1: 3}}
+
+
+def _with_folders(event, args):
+    for at, value in enumerate(args):
+        if isinstance(value, (str, bytes, os.PathLike)):
+            where = _DIR_FDS.get(event, {}).get(at)
+            yield value, args[where] if where is not None and where < len(args) else None
+
+
+def _beside(path, folder):
+    """`path` as the kernel resolves it: relative to the folder descriptor
+    `folder` when there is one (`home._held_path`), else as given. An `open`
+    event carries no descriptor, so the starter build's test runs from a
+    working folder outside the repository: a name relative to a descriptor
+    is then never mistaken for one in the checkout."""
+    if isinstance(folder, int) and folder >= 0 and not os.path.isabs(path):
+        from ask_your_library.home import _held_path
+        held = _held_path(folder)
+        if held is not None:
+            return os.path.join(held, path)
+    return path
 
 
 sys.addaudithook(_hook)
@@ -92,9 +119,11 @@ def resolved(path: str) -> Path:
     return Path(os.path.abspath(path)).resolve()
 
 
-def test_a_cache_dir_starter_build_writes_only_under_ayl_home(isolated):
+def test_a_cache_dir_starter_build_writes_only_under_ayl_home(isolated, tmp_path, monkeypatch):
     home = isolated
     cache = home / "demo" / "cache"
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")     # see `_beside`
     _writes.clear()
     _armed.set()
     try:
@@ -257,6 +286,66 @@ def test_a_cache_file_linked_outside_any_work_tree_is_written_as_before(isolated
     demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
     assert '"note": "frankenstein"' in (elsewhere / "frankenstein.json").read_text(
         encoding="utf-8")
+
+
+@pytest.mark.parametrize("write", ["a prepared text", "a download", "a chapter's audio"])
+def test_a_hard_link_at_a_cache_file_s_name_is_replaced_not_written_through(
+        audio_cache, tmp_path, monkeypatch, write):
+    """Found by the merge gate: a cache file was written by opening its name,
+    which writes into the inode already there, so a hard link at the name to
+    a checkout's file overwrote that file while the name passed the check (a
+    hard link is no symlink, and its name is outside the work tree). Every
+    file the cache keeps is now a fresh file renamed over the name: the
+    checkout's file stays as it was, and the cache holds a new file."""
+    repo, tracked = _checkout_file(tmp_path)
+    cache = tmp_path / "outside-cache"
+    monkeypatch.setattr(demo, "PREPARED_AUDIO_DIR", tmp_path / "no-shipped-transcripts")
+    if write == "a prepared text":
+        name = cache / "prepared" / "frankenstein.json"
+        name.parent.mkdir(parents=True)
+        os.link(tracked, name)
+        demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
+        assert '"note": "frankenstein"' in name.read_text(encoding="utf-8")
+    elif write == "a download":
+        name = cache / "raw" / "pg84.txt"
+
+        def planting(url, attempts=3):
+            os.link(tracked, name)                              # meanwhile
+            return TEXT
+        monkeypatch.setattr(demo, "fetch_text", planting)
+        demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
+        assert name.read_text(encoding="utf-8") == TEXT
+    else:
+        name = audio_cache / "ch01.mp3"
+        name.unlink()
+
+        class Download:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def raise_for_status(self):
+                pass
+
+            def iter_content(self, size):
+                yield b"the chapter's audio"
+
+        def get(url, **kwargs):
+            os.link(tracked, name)                              # meanwhile
+            return Download()
+
+        def whisper(argv, **kwargs):
+            out_dir = Path(argv[argv.index("--output-dir") + 1])
+            (out_dir / f"{argv[argv.index('--output-name') + 1]}.txt").write_text("words\n")
+        monkeypatch.setattr(demo.requests, "get", get)
+        monkeypatch.setattr(demo.subprocess, "run", whisper)
+        demo.prepare_audio([AUDIO])
+        assert name.read_bytes() == b"the chapter's audio"
+    assert tracked.read_text(encoding="utf-8") == "as committed\n"
+    assert os.stat(name).st_ino != os.stat(tracked).st_ino
+    assert _everything_in(repo) == ["tracked.txt"]
 
 
 # --- what a child process and a rename write (third gate round) -----------------------

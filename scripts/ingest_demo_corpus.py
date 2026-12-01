@@ -60,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 import lancedb
@@ -138,7 +139,8 @@ def cache_output(path: Path) -> Path:
     does not follow). An ordinary file, or a link to a
     place in no work tree, is written as before. The folders are judged once
     before the first write (`main`); a file inside one can still be a link,
-    and `write_text` and `open` follow it. Without --cache-dir, nothing."""
+    which a write follows (`write_in_cache`) and judges where it points.
+    Without --cache-dir, nothing."""
     if CACHE_NAMED:
         try:
             refuse_in_work_tree(path, "demo-cache")
@@ -162,8 +164,8 @@ def move_in_cache(source: Path, target: Path) -> None:
     link at `source` moves as a link, wherever it points, and one at `target`
     is replaced; neither is written through, so judging where either points
     would refuse a rename that leaves a checkout's file as it was. A write
-    that opens a name (`write_text`, `open`) follows a link there, and is
-    judged where it points (`cache_output` on the name). Atomic, on the one
+    (`write_in_cache`) follows a link at a name, and is judged where it
+    points. Atomic, on the one
     file system the two folders share."""
     cache_output(source.parent)
     cache_output(target.parent)
@@ -324,7 +326,7 @@ def save_prepared(entry: dict, chapters: list[tuple[str, str]], provenance: str)
         sys.exit(f"{entry['id']}: {len(dupes)} repeated chapter titles (e.g. {dupes[:3]}). "
                  f"Add a part_regex for this book in corpus/manifest.yaml.")
     cache_output(PREPARED_DIR).mkdir(parents=True, exist_ok=True)
-    cache_output(prepared_path(entry)).write_text(json.dumps({
+    write_in_cache(prepared_path(entry), json.dumps({
         "note": entry["id"],
         # "Title — Author", matching the cards' H1 form — so the book field is
         # consistent across both tables and stays unambiguous as the corpus
@@ -334,7 +336,7 @@ def save_prepared(entry: dict, chapters: list[tuple[str, str]], provenance: str)
         "book": book_key(entry["title"], entry["author"]),
         "source": provenance,
         "chapters": [{"title": t, "text": b} for t, b in chapters],
-    }, ensure_ascii=False), encoding="utf-8")
+    }, ensure_ascii=False))
     if WRITE_TOC:
         TOC_DIR.mkdir(parents=True, exist_ok=True)
         (TOC_DIR / f"{entry['id']}.json").write_text(
@@ -405,7 +407,7 @@ def prepare_text(entries: list[dict], refetch: bool = False) -> None:
             url = f"https://www.gutenberg.org/cache/epub/{entry['pg_id']}/pg{entry['pg_id']}.txt"
             print(f"  downloading {entry['id']} ...", flush=True)
             downloaded = fetch_text(url)
-            cache_output(raw_file).write_text(downloaded, encoding="utf-8")
+            write_in_cache(raw_file, downloaded)
             time.sleep(DOWNLOAD_PAUSE_S)
         verify_checksum(entry, raw_file)
         text = strip_boilerplate(raw_file.read_text(encoding="utf-8"))
@@ -569,14 +571,17 @@ def remove_staging(staging: Path, held: int) -> None:
         pass
 
 
-def publish_in_cache(path: Path, text: str) -> None:
-    """`text` at `path`, a file of the cache, through a checked destination.
+def publish_in_cache(path: Path, text: str | bytes | Iterable[bytes]) -> None:
+    """`text` (a string, bytes, or byte blocks streamed from a download) at
+    `path`, a file of the cache, through a checked destination.
     With --cache-dir, `home.write_private` (kind "demo-cache"): the file and
     its folder judged where they land, a fresh file created in the folder
     through its descriptor (O_CREAT|O_EXCL|O_NOFOLLOW, 0600), fsynced, the
     folder checked again, then renamed over the name; a link at the name is
     refused, never followed. Without one, the developer's data/ layout
-    (ADR-026), the same fresh file and rename, unjudged."""
+    (ADR-026), the same fresh file and rename, unjudged. Either way the file
+    that was at the name is replaced, never opened for writing, so a hard
+    link there leaves the file it shares an inode with as it was."""
     if CACHE_NAMED:
         try:
             write_private(path, text, "demo-cache")
@@ -584,8 +589,32 @@ def publish_in_cache(path: Path, text: str) -> None:
             raise SystemExit(not_in_a_checkout(path, error)) from None
         return
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    try:
+        with open(temporary, "xb") as out:
+            if isinstance(text, str):
+                out.write(text.encode("utf-8"))
+            elif isinstance(text, (bytes, bytearray)):
+                out.write(text)
+            else:
+                for block in text:
+                    out.write(block)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def write_in_cache(path: Path, text: str | bytes | Iterable[bytes]) -> None:
+    """Every write of a file the cache keeps (a prepared text, a download, a
+    chapter's audio): a fresh file renamed over the name (`publish_in_cache`),
+    never the file at the name opened for writing, which would write through
+    a hard link there into whatever file it shares an inode with. A link at
+    the name stays supported as it was: the write goes to where it points,
+    judged there (`cache_output` through `write_private`), again as a fresh
+    file renamed over that name, so the link still names the new file."""
+    cache_output(path)
+    destination = path.resolve() if path.is_symlink() else path
+    publish_in_cache(destination, text)
 
 
 def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
@@ -615,9 +644,7 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
                     url = f"https://archive.org/download/{entry['ia_item']}/{name}"
                     with requests.get(url, timeout=600, stream=True, headers=HEADERS) as r:
                         r.raise_for_status()
-                        with open(cache_output(mp3), "wb") as fh:
-                            for block in r.iter_content(1 << 20):
-                                fh.write(block)
+                        write_in_cache(mp3, r.iter_content(1 << 20))
                 print(f"  transcribing ch{number:02d} ({entry['id']}) ...", flush=True)
                 # The transcriber writes `txt` through a staging folder of its own.
                 transcribe(mp3, txt)
