@@ -244,7 +244,8 @@ def switch_problems() -> list[str]:
             source = config.setting_source(name)
             found.append(held_back(f"{name} [{source}] is not a backend: {allowed}", (source,),
                                    f"{name} is not a backend: {allowed}; where it was set is "
-                                   f"not shown either, as it holds a protected value"))
+                                   f"not shown either, as it holds a protected value",
+                                   paths_from=path_settings(source)))
     return found
 
 
@@ -484,7 +485,15 @@ def ask(question: str) -> bool:
 PROTECTED_MATCH_MIN = 4
 
 
-def held_back(line: str, fields: tuple[str, ...], instead: str) -> str:
+def path_settings(source: str) -> tuple[str, ...]:
+    """The settings the path in a source label is made from: AYL_HOME for the
+    `config.env` one; none for `exported`, `default` or the project's `.env`,
+    which is found from the working directory."""
+    return ("AYL_HOME",) if source == str(config.HOME_CONFIG) else ()
+
+
+def held_back(line: str, fields: tuple[str, ...], instead: str,
+              paths_from: tuple[str, ...] = ()) -> str:
     """The one gate every line of `--print-env-resolution` goes through:
     `line` as it is when it holds the value of no protected variable — one
     whose NAME carries a part of `PROTECTED_NAME_PARTS`, whatever row it is
@@ -496,11 +505,23 @@ def held_back(line: str, fields: tuple[str, ...], instead: str) -> str:
     so into the path of the `config.env` a row names as its source — hides
     the whole line rather than a part someone thought of. A value of
     PROTECTED_MATCH_MIN characters or more is looked for anywhere in the
-    line; a shorter one only as one of the printed `fields`, whole."""
+    line; a shorter one only as one of the printed `fields`, whole.
+
+    A path is not printed as it was set: `Path` collapses `//` and `/./` and
+    drops a trailing `/.`, and `resolve()` removes `..`, so a value
+    interpolated into AYL_HOME or LIBRARY_DB_PATH reaches the line in a form
+    the comparison above does not find, with part of it shown. A line that
+    prints a path made from a setting names that setting in `paths_from`, and
+    the setting's value is judged as the line is, by the same rule (whole
+    when shorter): a protected value in it hides the line, whatever became of
+    the value on the way to the path."""
+    settings = tuple(os.environ.get(setting) or "" for setting in paths_from)
     for name, value in os.environ.items():
         if not value or not any(part in name for part in PROTECTED_NAME_PARTS):
             continue
-        if (len(value) >= PROTECTED_MATCH_MIN and value in line) or value in fields:
+        if value in fields or value in settings:
+            return instead
+        if len(value) >= PROTECTED_MATCH_MIN and any(value in text for text in (line, *settings)):
             return instead
     return line
 
@@ -510,14 +531,18 @@ def print_env_resolution() -> int:
     A protected variable's own row says only that it is set and how long it
     is; every line, its own included, then goes through `held_back`, which
     prints it unchanged or replaces it whole with a line naming the setting
-    (a protected value anywhere else is pre-existing, found in review)."""
+    (a protected value anywhere else is pre-existing, found in review). The
+    three kinds of line that print a path made from AYL_HOME or
+    LIBRARY_DB_PATH — the header, a `config.env` source label, the index of
+    the closing line — name those settings to it (`paths_from`)."""
     project = (described(config.PROJECT_ENV) if config.PROJECT_ENV is not None
                else "the project's .env (none found)")
     say(held_back("Where each setting comes from, highest first: exported, then "
                   f"{project}, then "
                   f"{config.HOME_CONFIG}{'' if config.HOME_CONFIG.is_file() else ' (absent)'}, "
                   f"then the default.", (),
-                  "Where each setting comes from: <line not shown: it holds a protected value>"))
+                  "Where each setting comes from: <line not shown: it holds a protected value>",
+                  paths_from=("AYL_HOME",)))
     for name in RESOLVED:
         value = os.environ.get(name)
         if value is None:
@@ -536,11 +561,15 @@ def print_env_resolution() -> int:
             shown = dataflow.NOT_SHOWN if "@" in value else value
         source = config.setting_source(name)
         say(held_back(f"  {name}={shown}  [{source}]", (shown, source),
-                      f"  {name}: <row not shown: it holds a protected value>"))
+                      f"  {name}: <row not shown: it holds a protected value>",
+                      paths_from=path_settings(source)))
     index = str(config.DB_PATH)
+    # Both, whichever clause chose the index: the one that did not is unset
+    # or decides nothing here, and judging it too only ever hides more.
     say(held_back(f"  -> answering: {config.LLM_BACKEND}, embeddings: {config.EMBED_BACKEND}, "
                   f"index: {index} ({config.DB_CHOICE.reason})", (index,),
-                  "  -> <line not shown: it holds a protected value>"))
+                  "  -> <line not shown: it holds a protected value>",
+                  paths_from=("LIBRARY_DB_PATH", "AYL_HOME")))
     return 0
 
 

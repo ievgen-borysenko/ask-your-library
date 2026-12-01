@@ -777,6 +777,53 @@ def test_the_env_resolution_never_prints_a_protected_value_on_any_line(tmp_path)
     assert "  LLM_BACKEND=" in out, "a line holding nothing protected is printed as it was"
 
 
+@pytest.mark.parametrize("setting, protected", [("AYL_HOME", "MY_SERVICE_TOKEN"),
+                                                ("LIBRARY_DB_PATH", "OPENROUTER_API_KEY")])
+@pytest.mark.parametrize("shape, after", [("{a}//{b}", ""), ("{a}/./{b}", ""), ("{a}/.", ""),
+                                          ("{a}/../{b}", ""), ("{a}/{b}", "/..")],
+                         ids=["double-slash", "dot-segment", "trailing-dot", "dot-dot",
+                              "dot-dot-after"])
+def test_a_protected_value_is_not_printed_from_a_path_normalised_out_of_its_form(
+        tmp_path, setting, protected, shape, after):
+    """Found in review: a path is printed after `Path` collapsed `//` and
+    `/./` and dropped a trailing `/.`, and after `resolve()` removed `..` —
+    so a protected value interpolated into AYL_HOME or LIBRARY_DB_PATH no
+    longer matched the printed form, and parts of it were printed in the
+    header, a `config.env` source label and the closing line. Each part is a
+    canary built here at run time, PROTECTED_MATCH_MIN characters or more,
+    and none of them is in either stream, whatever the normalisation did."""
+    import secrets
+    parts = {name: "cnry" + secrets.token_hex(8) for name in ("a", "b")}
+    value = shape.format(**parts)
+    written = f"{tmp_path}/{value}{after}"
+    if setting == "AYL_HOME":
+        # The folder as the operating system finds it, so the config.env in it
+        # is read and decides a row: its source label is a path made from the
+        # value too.
+        os.makedirs(written, exist_ok=True)
+        with open(os.path.join(written, "config.env"), "w", encoding="utf-8") as file:
+            file.write("OLLAMA_URL=http://localhost:11434\n")
+    (tmp_path / ".env").write_text(f"{setting}={tmp_path}/${{{protected}}}{after}\n",
+                                   encoding="utf-8")
+    child = run_fresh("import os\n"
+                      "os.environ.pop('AYL_HOME', None)   # from the .env, interpolated\n"
+                      "from ask_your_library import ayl\n"
+                      "raise SystemExit(ayl.main(['init', '--print-env-resolution']))",
+                      cwd=tmp_path, check=False, **{protected: value})
+    assert child.returncode == 0, child.stderr
+    for part in parts.values():
+        assert part not in child.stdout and part not in child.stderr
+    out = child.stdout
+    assert "  -> <line not shown: it holds a protected value>" in out
+    if setting == "AYL_HOME":
+        assert "Where each setting comes from: <line not shown: it holds a protected value>" in out
+        assert "  OLLAMA_URL: <row not shown: it holds a protected value>" in out
+    else:
+        assert "Where each setting comes from, highest first: exported" in out, (
+            "a header made from nothing protected is printed as it was")
+    assert "  LLM_BACKEND=" in out, "a line holding nothing protected is printed as it was"
+
+
 # --- the two child processes, as they are started -------------------------------------
 
 def test_the_demo_build_and_the_doctor_are_started_with_these_arguments(monkeypatch, tmp_path):

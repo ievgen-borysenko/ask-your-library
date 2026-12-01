@@ -34,7 +34,10 @@
   and so into the `config.env` path a row names as its source, and those lines printed it while the
   key's own row was masked. Every line now goes through one check against the values of the
   variables named as protected (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`): a line that holds one is
-  replaced whole by a line naming only its setting. `ayl init` and the configuration no longer echo
+  replaced whole by a line naming only its setting. A line that prints a path made from `AYL_HOME`
+  or `LIBRARY_DB_PATH` (the header, a `config.env` source, the index) is judged by that setting's
+  value as well: the path is printed normalised (`//` and `/./` collapsed, `..` resolved), so it
+  could hold part of a key and not the whole one. `ayl init` and the configuration no longer echo
   the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or `LLM_REASONING` either: the error names
   the setting and what it may be. Pre-existing; found in the review of #206.
 
