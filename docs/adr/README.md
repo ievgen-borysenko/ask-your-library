@@ -1860,7 +1860,15 @@ the decision of 2026-10-05 was to refuse by content at every write sink, with on
 
 **Decision.** Every place this machine writes the reader's text is refused when its path resolves
 inside a git work tree, whatever decided the path, before anything is created, moved or written.
-One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink calls it:
+One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink calls it.
+
+**Scope: the reader's sinks; the eval harness is #209.** #200 covers the sinks in the table
+below: the index under any clause and `--db`, the scratchpads of `ayl ask` and the web chat, the
+chat database, a backup and a restore, the demo build and its cache, the local cards, and
+`config.env`. The eval harness's output — its reports and JSON sidecars, its scratchpads, the
+plan recordings and the ablation's published artifact — is NOT covered yet: it is tracked in
+[#209](https://github.com/ievgen-borysenko/ask-your-library/issues/209), whose design makes every
+eval output a sink with no demo exemption. Until then the harness writes where it always has.
 
 | Sink | Path decided by | Checked | Smaller way out the refusal names |
 |---|---|---|---|
@@ -1872,6 +1880,7 @@ One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink ca
 | the demo library and its cache | `$AYL_HOME/demo/`, or the demo script's `--cache-dir` | `ayl init` before the build; the script itself for a named `--cache-dir`, the folder and its `raw/` and `prepared/` resolved, before the first write, then each file and folder it writes there, resolved, right before it (without one, the checkout's own `data/` is the developer's layout, ADR-026) | `AYL_HOME`, another `--cache-dir` |
 | `config.env` | `$AYL_HOME/config.env` | `ayl init` step 4, through `home.write_private` | `AYL_HOME` |
 | the engineer's shelf's local cards | `$AYL_HOME/cards/tech/` | `scripts/fetch_tech_shelf.py`, folder and file; inside this repository refused whatever the override says (below) | `AYL_HOME` |
+| (not yet) the eval harness's output | `EVAL_RESULTS_DIR`, else `eval/results/`; the plan recordings; the ablation's artifact | not checked: #209 (its scratchpads are created with `scratch_is_a_sink=False`, below) | — |
 
 `home.write_private` keeps its two other guards unchanged: a symlink at the file's name is refused
 whatever the override says, and the folder is checked again right before the rename, now with the
@@ -1928,11 +1937,14 @@ scratchpad by the next question or append). With a bare
 repository tracking the home folder, point `AYL_HOME` at a folder it does not track.
 
 **What is not a sink.** The demo corpus's downloads and prepared texts (`data/raw/`,
-`data/prepared/`, public-domain sources pinned by the manifest), the committed inputs, and the
-eval harness's results directory (`eval/results/`, gitignored, scratchpads of runs over the demo
-corpus, named by `EVAL_RESULTS_DIR`; the harness runs its questions with `scratch_is_a_sink=False`)
-are not checked: they are derived from the repository's own
-inputs, not the reader's books. The web chat's Chainlit configuration, translation and welcome page are
+`data/prepared/`, public-domain sources pinned by the manifest) and the committed inputs are not
+checked: they are derived from the repository's own inputs, not the reader's books. The eval
+harness's output is not checked either, but not because it is safe: a run over a library of the
+reader's writes that library's passages into `EVAL_RESULTS_DIR`, in the checkout by default. It
+is out of this decision's scope and tracked in #209. One hook keeps it where it was before the
+runner judged every scratchpad: `runner.run_question(..., scratch_is_a_sink=False)`, which only
+`eval/run_agent_eval.py` passes, leaves its scratchpads out of the per-question check
+(`home.create_scratchpad(..., judged=False)`). #209 removes that argument. The web chat's Chainlit configuration, translation and welcome page are
 generated from the package; they are written only after the chat database's check has passed.
 
 **Consequences.** A 0.5.x setup with any of these inside a work tree stops at its first command:

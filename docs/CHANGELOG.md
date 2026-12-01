@@ -32,6 +32,8 @@
   0.5.x setup with any of these inside a repository stops at its first command:
   [upgrading](upgrading.md#from-05x-to-060) has the moves. The UI smoke test keeps its server's
   state in the system temp directory, not under a `--basetemp` inside the checkout.
+  The eval harness's output (reports, sidecars, scratchpads, plan recordings, the ablation's
+  artifact) is not covered yet: it is tracked in #209.
 - **The locked OpenTelemetry packages are updated for an advisory.** `uv.lock` moves
   opentelemetry-api 1.45.1 to 1.45.2 (GHSA-mf5v-w3w3-f6cg), with opentelemetry-sdk 1.45.2 and the
   0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in

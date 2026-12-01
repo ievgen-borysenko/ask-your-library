@@ -313,10 +313,11 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
     `scratchpad_name` names the scratchpad inside `scratch_dir` instead of the
     generated one — for a caller that keeps one file per question id and
     re-runs it (the eval harness); it is then truncated, not refused.
-    `scratch_is_a_sink=False` is the eval harness's too: its results folder
-    (`EVAL_RESULTS_DIR`, in the checkout by default) is no sink of the
-    work-tree rule (ADR-032), so its scratchpads are not judged by it; the
-    reader's scratch folder, the CLI's and the web chat's, always is."""
+    `scratch_is_a_sink=False` is the eval harness's alone: its output is out
+    of ADR-032's scope until #209, so its scratchpads stay unjudged, as they
+    were before this function judged every scratchpad; #209 removes the
+    argument. The reader's scratch folder, the CLI's and the web chat's,
+    always is judged."""
     # Timestamp for humans browsing the dir, uuid so concurrent runs never share
     # a file (validate would otherwise confirm quotes against another run's text).
     # Created by `home.create_scratchpad`, for every question of the CLI and of

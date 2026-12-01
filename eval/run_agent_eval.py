@@ -517,8 +517,9 @@ def run_one(graph, item: dict, attempt: int = 1) -> dict:
         steps_log.append(f"clarify: {question_to_user}")
         return auto_clarify_reply(item)
 
-    # The results folder is no sink of the work-tree rule (ADR-032): it is in
-    # the checkout by default, and its scratchpads are runs over the demo corpus.
+    # Unjudged by the work-tree rule, as before the runner checked every
+    # scratchpad: the harness's output is out of ADR-032's scope until #209,
+    # which makes it a sink and removes this argument.
     result = run_question(graph, item["question"], history=[], scratch_dir=RESULTS_DIR,
                           on_event=on_event, on_clarify=on_clarify,
                           scratchpad_name=f"scratch-{item['id']}{suffix}.md",

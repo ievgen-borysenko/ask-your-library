@@ -304,10 +304,11 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
     device and inode are kept, so `append_scratchpad` writes to this file
     only. `forget_scratchpad` drops them when the question is over.
 
-    `judged=False` is for the eval harness's results folder, which ADR-032
-    names as no sink (`EVAL_RESULTS_DIR`, inside the checkout by default,
-    scratchpads of runs over the demo corpus): the work-tree check is left
-    out, for the file and its appends; everything else stays."""
+    `judged=False` is for the eval harness's results folder alone, whose
+    output is out of ADR-032's scope until #209 (`EVAL_RESULTS_DIR`, inside
+    the checkout by default): the work-tree check is left out, for the file
+    and its appends, as it was before this check existed; everything else
+    stays. #209 removes it."""
     folder = Path(folder)
     if judged:
         refuse_in_work_tree(folder, "scratch")

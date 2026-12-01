@@ -896,13 +896,13 @@ def test_a_scratch_folder_swapped_in_the_middle_of_a_question_gets_none_of_the_r
         assert "the first passage" in next(iter(aside.values()))
 
 
-def test_the_eval_harness_s_results_folder_is_no_sink_and_its_scratchpads_are_written(
+def test_the_eval_harness_s_scratchpads_stay_unjudged_until_its_own_issue(
         tmp_path):
-    """ADR-032 names the eval harness's results folder as no sink: it is in
-    the checkout by default, and its scratchpads are runs over the demo
-    corpus. The per-question check is the reader's scratch folder's, so the
-    harness's runs (`scratch_is_a_sink=False`) write there as before, while
-    the same folder as a reader's scratch folder is refused."""
+    """The eval harness's output is out of ADR-032's scope until #209, and
+    its scratchpads stay where they were before the per-question check:
+    with `scratch_is_a_sink=False`, the hook #209 removes, the harness's
+    runs write there as on main, while the same folder as a reader's
+    scratch folder is refused."""
     from ask_your_library import runner
     repo = work_tree(tmp_path / "checkout")
     results = repo / "eval" / "results"
