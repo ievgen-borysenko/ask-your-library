@@ -923,7 +923,8 @@ def test_an_unreadable_project_env_in_a_folder_holding_a_short_pin_is_named_by_i
 
 @pytest.mark.parametrize("name, hidden", [
     ("TOKENIZERS_PARALLELISM", False), ("HF_HUB_DISABLE_IMPLICIT_TOKEN", False),
-    ("KEYTIMEOUT", False), ("MY_SERVICE_PASSWORD", True), ("MY_API_KEY", True)])
+    ("KEYTIMEOUT", False), ("AYL_ALLOW_START_WITHOUT_KEY", False),
+    ("MY_SERVICE_PASSWORD", True), ("MY_API_KEY", True)])
 @pytest.mark.parametrize("value", ["false", "1"])
 def test_a_switch_is_known_by_its_name_and_never_by_its_value(tmp_path, name, hidden, value):
     """`TOKENIZERS_PARALLELISM`, `HF_HUB_DISABLE_IMPLICIT_TOKEN` and zsh's
@@ -1023,7 +1024,7 @@ def test_what_counts_as_holding_a_protected_value(value, text, held):
     assert protected.holds_protected([text], environ={"MY_SECRET": value}) is held
     assert protected.holds_protected(["", text], environ={"MY_PASSWORD": value}) is held
     for name in ("MY_SETTING", "TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
-                 "KEYTIMEOUT"):
+                 "KEYTIMEOUT", "AYL_ALLOW_START_WITHOUT_KEY", "keytimeout"):
         assert protected.holds_protected([text], environ={name: value}) is False
 
 

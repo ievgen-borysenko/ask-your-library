@@ -32,12 +32,14 @@ NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASS")
 
 # Variables whose names only look protected: switches that hold no secret by
 # what they are, known by name (Hugging Face's `TOKENIZERS_PARALLELISM` and
-# `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT`). Matched exactly but
+# `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT`, and this project's
+# `AYL_ALLOW_START_WITHOUT_KEY`, which `ui/app.py` reads as `1` or not and
+# nothing else). Matched exactly but
 # for case, and the only exemption by name: whatever value any other
 # protected variable holds — `false` and `1` included — is a value that may
 # be a credential, and it is looked for like any other.
 NOT_SECRET_NAMES = frozenset({"TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
-                              "KEYTIMEOUT"})
+                              "KEYTIMEOUT", "AYL_ALLOW_START_WITHOUT_KEY"})
 
 
 def is_protected_name(name: str) -> bool:

@@ -42,7 +42,8 @@ The same rule names a configuration file that cannot be read by its role (`$AYL_
 three-character credential turns up in many lines by chance — a letter of a folder's name, a digit
 of a port — and hides every one of them, which hides rows and never prints a value. A value of
 whitespace alone holds nothing printable and hides nothing. Only a variable's name exempts it:
-`TOKENIZERS_PARALLELISM`, `HF_HUB_DISABLE_IMPLICIT_TOKEN` and zsh's `KEYTIMEOUT` are switches,
+`TOKENIZERS_PARALLELISM`, `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT` and this project's
+`AYL_ALLOW_START_WITHOUT_KEY` are switches,
 not credentials; any other variable named like a credential is one, whatever its value looks
 like, `false` and `1` included. Nothing a server sends
 back — an error, an error body, a progress stage — is printed either: `ayl init` says in its own
