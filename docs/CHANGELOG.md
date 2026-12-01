@@ -37,7 +37,18 @@
   ingested into an index there (`ingest_demo_corpus.py --stage cards`, any card read from outside
   the repository counting as local). A
   0.5.x setup with any of these inside a repository stops at its first command:
-  [upgrading](upgrading.md#from-05x-to-060) has the moves. The UI smoke test keeps its server's
+  [upgrading](upgrading.md#from-05x-to-060) has the moves. No file is written by opening a name
+  that is already there: the demo cache's prepared texts, downloads and audio, a restored chat
+  database and a scratchpad whose name is reused are each a new file renamed over the name, so a
+  hard link at a name leaves the file it shares an inode with as it was. The restored chat
+  database is published through its folder judged when it is written, not when the restore
+  began; the ingest lock file and the web chat's auth secret are opened without following a link
+  and refused when they have a second name; a backup judges the chat database's journal files
+  (`-wal`, `-shm`, `-journal`) and, called directly, its own index; the cards stage locks, judges
+  and writes the one index it resolved, refusing one whose path changed while the cards were
+  embedded; and the demo build's prepare stages no longer refuse an index they never open. A
+  failure line over its 500 characters shortens its paths before it cuts any words, so a refusal
+  keeps its reason and its remedy. The UI smoke test keeps its server's
   state in the system temp directory, not under a `--basetemp` inside the checkout.
   The eval harness's output (reports, sidecars, scratchpads, plan recordings, the ablation's
   artifact) is not covered yet: it is tracked in #209.
