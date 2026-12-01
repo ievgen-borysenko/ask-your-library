@@ -50,10 +50,13 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -121,8 +124,9 @@ CACHE_NAMED = False
 
 
 def cache_output(path: Path) -> Path:
-    """`path`, a file or folder a --cache-dir run is about to write, create or
-    rename onto, judged where that would land, right before it: resolved, so a
+    """`path`, a file or folder a --cache-dir run is about to write or create
+    (a rename is judged by its folders, `move_in_cache`), judged where that
+    would land, right before it: resolved, so a
     link at the name — one an older cache left, pointing into a checkout —
     counts where it points, and refused inside a git work tree unless
     AYL_ALLOW_WORK_TREE=1, like the cache folders themselves
@@ -139,6 +143,21 @@ def cache_output(path: Path) -> Path:
             raise SystemExit(f"{path}: a file of the demo cache is not written into a "
                              f"checkout. {error}") from None
     return path
+
+
+def move_in_cache(source: Path, target: Path) -> None:
+    """Rename `source` to `target`, judged where the rename lands: the folders
+    that hold the two names, each resolved (`cache_output`) — and not the
+    names, which a rename moves or replaces as entries and never follows. A
+    link at `source` moves as a link, wherever it points, and one at `target`
+    is replaced; neither is written through, so judging where either points
+    would refuse a rename that leaves a checkout's file as it was. A write
+    that opens a name (`write_text`, `open`) follows a link there, and is
+    judged where it points (`cache_output` on the name). Atomic, on the one
+    file system the two folders share."""
+    cache_output(source.parent)
+    cache_output(target.parent)
+    os.replace(source, target)
 
 WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
 
@@ -370,7 +389,7 @@ def prepare_text(entries: list[dict], refetch: bool = False) -> None:
         raw_file = RAW_DIR / f"pg{entry['pg_id']}.txt"
         if refetch and raw_file.exists():
             previous = backup_path(raw_file)
-            cache_output(raw_file).replace(cache_output(previous))
+            move_in_cache(raw_file, previous)
             print(f"  {entry['id']}: previous copy kept as {previous.name}")
         if not raw_file.exists():
             url = f"https://www.gutenberg.org/cache/epub/{entry['pg_id']}/pg{entry['pg_id']}.txt"
@@ -461,16 +480,32 @@ def local_chapter_name(number: int, suffix: str) -> str:
 
 
 def transcribe(mp3: Path, out_txt: Path) -> None:
-    work = out_txt.parent
-    subprocess.run(
-        ["caffeinate", "-i", "uvx", "--from", "mlx-whisper==0.4.3", "mlx_whisper",
-         str(mp3), "--model", WHISPER_MODEL, "--output-format", "txt",
-         "--output-dir", str(work), "--output-name", out_txt.stem,
-         "--condition-on-previous-text", "False", "--verbose", "False"],
-        check=True, stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    if not out_txt.exists() or out_txt.stat().st_size == 0:
-        raise RuntimeError(f"empty transcript for {mp3.name}")
+    """`out_txt`, the transcript of `mp3`, written by MLX Whisper in a child
+    process. The child opens its output by name when it has transcribed —
+    minutes after any check here — so it is never given a folder of the
+    cache: it writes into a staging folder of this run's own, made fresh by
+    `mkdtemp` (mode 0700, a name nobody knew in advance) inside the folder
+    `out_txt` goes to, which is judged first. When the child has returned,
+    its transcript is moved onto `out_txt` (`move_in_cache`): the folder
+    judged again right before, then an atomic replace that puts the file at
+    the name — a link someone left or put there meanwhile, pointing into a
+    checkout, is replaced, never written through. The staging folder is
+    removed whatever happened."""
+    staging = Path(tempfile.mkdtemp(prefix=".transcribe-", dir=cache_output(out_txt.parent)))
+    try:
+        subprocess.run(
+            ["caffeinate", "-i", "uvx", "--from", "mlx-whisper==0.4.3", "mlx_whisper",
+             str(mp3), "--model", WHISPER_MODEL, "--output-format", "txt",
+             "--output-dir", str(staging), "--output-name", out_txt.stem,
+             "--condition-on-previous-text", "False", "--verbose", "False"],
+            check=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        staged = staging / out_txt.name
+        if not staged.is_file() or staged.stat().st_size == 0:
+            raise RuntimeError(f"empty transcript for {mp3.name}")
+        move_in_cache(staged, out_txt)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
@@ -504,8 +539,8 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
                             for block in r.iter_content(1 << 20):
                                 fh.write(block)
                 print(f"  transcribing ch{number:02d} ({entry['id']}) ...", flush=True)
-                # The transcriber writes `txt` itself, beside the mp3.
-                transcribe(mp3, cache_output(txt))
+                # The transcriber writes `txt` through a staging folder.
+                transcribe(mp3, txt)
             chapters.append((f"Chapter {number}", txt.read_text(encoding="utf-8").strip()))
         save_prepared(entry, chapters, f"ia:{entry['ia_item']}")
 

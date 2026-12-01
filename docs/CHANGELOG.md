@@ -16,7 +16,10 @@
   index, and its chat database when the restore will write one (one already there without
   `--force` is left alone and does not stop the index), each before anything is created or moved,
   and each file the demo build writes into a cache named with `--cache-dir`, where it lands, so a
-  link left at a file's name is not written through. Read commands are refused too: `ayl ask`,
+  link left at a file's name is not written through: MLX Whisper writes a transcript into a
+  staging folder of the run's own, moved onto its name when the child has returned, and a rename
+  (`--refetch`) is judged by the folders that hold its two names, since it moves a link and never
+  follows one. Read commands are refused too: `ayl ask`,
   `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared check
   (`home.refuse_in_work_tree`) does it everywhere; the refusal names the variable that moves that
   one kind of file (`LIBRARY_DB_PATH`, `ASK_SCRATCH_DIR`, `AYL_CHAINLIT_DIR`) and the one override,

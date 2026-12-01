@@ -257,3 +257,126 @@ def test_a_cache_file_linked_outside_any_work_tree_is_written_as_before(isolated
     demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
     assert '"note": "frankenstein"' in (elsewhere / "frankenstein.json").read_text(
         encoding="utf-8")
+
+
+# --- what a child process and a rename write (third gate round) -----------------------
+
+def _checkout_file(tmp_path):
+    """A work tree with one file in it, as committed."""
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    tracked = repo / "tracked.txt"
+    tracked.write_text("as committed\n", encoding="utf-8")
+    return repo, tracked
+
+
+@pytest.fixture
+def audio_cache(isolated, tmp_path, monkeypatch):
+    """A named cache holding the first MP3 of a LibriVox item and no transcript
+    for it, with no shipped one either: the run that transcribes."""
+    cache = tmp_path / "outside-cache"
+    item = cache / "raw" / "item"
+    item.mkdir(parents=True)
+    (item / "ch01.mp3").write_bytes(b"not really audio")
+    monkeypatch.setattr(demo, "CACHE_NAMED", True)
+    monkeypatch.setattr(demo, "RAW_DIR", cache / "raw")
+    monkeypatch.setattr(demo, "PREPARED_DIR", cache / "prepared")
+    monkeypatch.setattr(demo, "WRITE_TOC", False)
+    monkeypatch.setattr(demo, "PREPARED_AUDIO_DIR", tmp_path / "no-shipped-transcripts")
+    monkeypatch.setattr(demo.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(demo, "chapter_mp3s", lambda ia_item: [(1, "x_01_y_64kb.mp3")])
+    return item
+
+
+AUDIO = {"id": "time-machine", "title": "The Time Machine", "author": "H. G. Wells",
+         "source": "librivox", "ia_item": "item"}
+
+
+def test_a_link_put_at_a_transcript_s_name_while_whisper_runs_is_not_written_through(
+        audio_cache, tmp_path, monkeypatch):
+    """Found by the merge gate: the transcript's name was judged before MLX
+    Whisper started, and the child opened it by name minutes later, when it
+    had transcribed — so a link put there meanwhile, pointing into a
+    checkout, carried the child's write into the checkout's file without the
+    override. The child now writes into a staging folder of the run's own,
+    and its transcript is moved onto the name when it has returned: the link
+    is replaced, and the checkout's file stays as it was. The stub stands
+    where the child is, does what the gate's paused one did, and writes its
+    output by name, following links, as the real one does."""
+    repo, tracked = _checkout_file(tmp_path)
+    started = []
+
+    def whisper(argv, **kwargs):
+        out_dir = Path(argv[argv.index("--output-dir") + 1])
+        name = argv[argv.index("--output-name") + 1]
+        started.append(out_dir)
+        (audio_cache / "ch01.txt").symlink_to(tracked)       # meanwhile
+        with open(out_dir / f"{name}.txt", "w", encoding="utf-8") as out:
+            out.write("the transcript\n")
+
+    monkeypatch.setattr(demo.subprocess, "run", whisper)
+    demo.prepare_audio([AUDIO], retranscribe=True)
+    assert tracked.read_text(encoding="utf-8") == "as committed\n"
+    assert started and started[0].parent == audio_cache and started[0] != audio_cache
+    transcript = audio_cache / "ch01.txt"
+    assert not transcript.is_symlink()
+    assert transcript.read_text(encoding="utf-8") == "the transcript\n"
+    assert sorted(path.name for path in audio_cache.iterdir()) == ["ch01.mp3", "ch01.txt"], (
+        "the staging folder is removed")
+    assert _written_in(repo) == ["tracked.txt"]
+
+
+def test_a_transcript_whose_folder_is_in_a_work_tree_is_refused_before_whisper_starts(
+        audio_cache, tmp_path, monkeypatch):
+    """The other half: where the transcript goes is still judged — the folder,
+    before the child starts and again right before the move. In a work tree
+    it is refused, with nothing started and nothing written there."""
+    repo, _ = _checkout_file(tmp_path)
+    (repo / "item").mkdir()
+    (repo / "item" / "ch01.mp3").write_bytes(b"not really audio")
+    monkeypatch.setattr(demo.subprocess, "run",
+                        lambda *a, **k: pytest.fail("the transcriber was started"))
+    with pytest.raises(SystemExit) as refused:
+        demo.transcribe(repo / "item" / "ch01.mp3", repo / "item" / "ch01.txt")
+    assert "a file of the demo cache is not written into a checkout" in str(refused.value.code)
+    assert _written_in(repo) == ["item/ch01.mp3", "tracked.txt"]
+    assert [path.name for path in (repo / "item").iterdir()] == ["ch01.mp3"]
+
+
+def test_refetch_moves_a_raw_file_linked_into_a_checkout_without_touching_its_target(
+        isolated, tmp_path):
+    """Found by the merge gate: `--refetch` judged where the raw file's link
+    pointed and refused, though the rename moves the link itself and leaves
+    its target as it was. A rename is judged by the folders that hold the two
+    names; the download that follows writes a new file at the name, which is
+    judged where it lands."""
+    repo, tracked = _checkout_file(tmp_path)
+    cache = tmp_path / "outside-cache"
+    (cache / "raw").mkdir(parents=True)
+    (cache / "raw" / "pg84.txt").symlink_to(tracked)
+    demo.main(["--starter", "--stage", "prepare-text", "--refetch", "--no-verify",
+               "--cache-dir", str(cache)])
+    assert tracked.read_text(encoding="utf-8") == "as committed\n"
+    previous = cache / "raw" / "pg84.txt.prev"
+    assert previous.is_symlink() and previous.resolve() == tracked.resolve()
+    fresh = cache / "raw" / "pg84.txt"
+    assert not fresh.is_symlink() and fresh.read_text(encoding="utf-8") == TEXT
+    assert _written_in(repo) == ["tracked.txt"]
+
+
+@pytest.mark.parametrize("which", ["source", "target"])
+def test_a_rename_whose_folder_is_in_a_work_tree_is_refused(isolated, tmp_path, monkeypatch,
+                                                           which):
+    """A rename is still judged: where either of its folders is in a work tree,
+    resolved, it is refused and nothing moves."""
+    repo, _ = _checkout_file(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setattr(demo, "CACHE_NAMED", True)
+    source = (repo if which == "source" else outside) / "pg84.txt"
+    source.write_text("raw\n", encoding="utf-8")
+    target = (outside if which == "source" else repo) / "pg84.txt.prev"
+    with pytest.raises(SystemExit) as refused:
+        demo.move_in_cache(source, target)
+    assert "a file of the demo cache is not written into a checkout" in str(refused.value.code)
+    assert source.read_text(encoding="utf-8") == "raw\n" and not target.exists()
