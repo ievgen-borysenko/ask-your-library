@@ -22,10 +22,12 @@ from collections.abc import Iterable, Mapping
 # A variable whose name carries one of these holds a protected value.
 NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
-# Shorter than this, a value is looked for only as a delimited token (below):
-# looked for anywhere, a one- to three-character value would hide every text
-# holding that letter or digit, and a value that short is found where it was
-# interpolated as a token of its own (`model-8zQ`, `https://8zQ.example`).
+# Shorter than this, a value is looked for in PRINTED text only as a delimited
+# token (`_found`): looked for anywhere there, a one- to three-character value
+# would hide every line holding that letter or digit by chance — inside a
+# folder's name, a port, a model's tag. In the RAW values a text was made
+# from it is looked for anywhere (`holds_protected`), because that is where an
+# interpolation lands, joined to whatever is around it (`model8zQ`).
 MATCH_MIN = 4
 
 # Values no credential has, compared case-insensitively and never matched:
@@ -61,18 +63,30 @@ def _found(value: str, text: str) -> bool:
     return False
 
 
-def holds_protected(texts: Iterable[str], environ: Mapping[str, str] | None = None) -> bool:
-    """Whether any of `texts` holds the value of a protected variable of
-    `environ` (the process environment by default): the value as set, and the
-    value with surrounding whitespace stripped, each by `_found`. Values in
-    NOT_SECRET and blank ones are never matched.
+def holds_protected(printed: Iterable[str], raw: Iterable[str] = (), *,
+                    environ: Mapping[str, str] | None = None) -> bool:
+    """Whether a text holds the value of a protected variable of `environ`
+    (the process environment by default) — the value as set, and the value
+    with surrounding whitespace stripped. Values in NOT_SECRET and blank ones
+    are never matched.
 
-    A caller passes what it prints AND what that was made from — the raw
-    value of every setting the text was built from — because a printed form
-    is not always the value as set: a URL is cut to its scheme and host, a
-    path is normalised, and either can carry part of a protected value that
-    the printed text alone no longer holds whole."""
-    texts = [text for text in texts if text]
+    `printed` is what the caller would print; `raw` is the value, as set, of
+    every setting that text was made from. Both are asked, because a printed
+    form is not always the value as set: a URL is cut to its scheme and host,
+    a path is normalised, and either can print part of a protected value the
+    printed text no longer holds whole. In `printed` a value is found by
+    `_found`: anywhere from MATCH_MIN characters, as a delimited token below
+    that. In `raw` it is found anywhere, whatever its length: an interpolation
+    lands in a raw value, and joined to the text around it (`model${PIN}`
+    is `model8zQ`, `https://h${PIN}.example`) a short value is no token.
+
+    The accepted cost: a line made from a setting whose raw value holds a one-
+    to three-character protected value anywhere — by interpolation or by
+    chance (a PIN `11` and an `OLLAMA_URL` on port 11434) — is hidden. A
+    short value in printed text that was not made from it (a folder's name in
+    a path found from the working directory) still has to be a token."""
+    printed = [text for text in printed if text]
+    raw = [text for text in raw if text]
     for name, value in (os.environ if environ is None else environ).items():
         if not value or not is_protected_name(name):
             continue
@@ -80,6 +94,6 @@ def holds_protected(texts: Iterable[str], environ: Mapping[str, str] | None = No
         if not stripped or stripped.lower() in NOT_SECRET:
             continue
         for form in {value, stripped}:
-            if any(_found(form, text) for text in texts):
+            if any(form in text for text in raw) or any(_found(form, text) for text in printed):
                 return True
     return False

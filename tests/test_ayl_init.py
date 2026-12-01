@@ -838,12 +838,6 @@ def short_canary() -> str:
             + secrets.choice(string.ascii_uppercase))
 
 
-def as_token(value: str, text: str) -> bool:
-    """Whether `value` is in `text` with no letter or digit on either side."""
-    import re
-    return re.search(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", text) is not None
-
-
 def test_a_protected_value_is_not_printed_from_a_url_cut_to_its_host(tmp_path):
     """Found by the merge gate: an endpoint row is printed as `scheme://host`,
     so a protected value interpolated into the URL across the host and the
@@ -864,20 +858,48 @@ def test_a_protected_value_is_not_printed_from_a_url_cut_to_its_host(tmp_path):
 
 @pytest.mark.parametrize("setting, shape", [
     ("OLLAMA_LLM_MODEL", "model-{v}"), ("OLLAMA_EMBED_MODEL", "{v}"),
-    ("OLLAMA_URL", "https://{v}.example"), ("OLLAMA_URL", "https://h.example/{v}")],
-    ids=["inside-a-model", "whole-model", "url-host", "url-path"])
+    ("OLLAMA_URL", "https://{v}.example"), ("OLLAMA_URL", "https://h.example/{v}"),
+    ("OLLAMA_LLM_MODEL", "model{v}"), ("OLLAMA_LLM_MODEL", "{v}model"),
+    ("OLLAMA_URL", "https://h{v}.example")],
+    ids=["inside-a-model", "whole-model", "url-host", "url-path", "joined-after",
+         "joined-before", "joined-in-a-host"])
 def test_a_short_protected_value_is_not_printed_inside_a_row(tmp_path, setting, shape):
     """Found by the merge gate: a protected value shorter than
     protected.MATCH_MIN was matched only as a whole printed field, so
-    `MY_PIN_PASSWORD=8zQ` with `OLLAMA_LLM_MODEL=model-8zQ` printed it. It is
-    now matched as a delimited token, in the line and in the raw value — the
-    last case is cut out of the printed URL, and only the raw value holds it."""
+    `MY_PIN_PASSWORD=8zQ` with `OLLAMA_LLM_MODEL=model-8zQ` printed it. Then,
+    found in review, matched only as a delimited token, so the same value
+    joined to its text (`model8zQ`, `8zQmodel`, `https://h8zQ.example`) was
+    printed still. An interpolation lands in the row's raw value, and there a
+    short value is now found anywhere; in the printed line, as a token. The
+    `url-path` case is cut out of the printed URL: only the raw value holds
+    it."""
     canary = short_canary()
+    value = shape.format(v=canary)
     child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_PIN_PASSWORD=canary,
-                      **{setting: shape.format(v=canary)})
+                      **{setting: value})
     assert child.returncode == 0, child.stderr
-    assert not as_token(canary, child.stdout) and not as_token(canary, child.stderr)
+    assert canary not in child.stdout and canary not in child.stderr
+    assert value not in child.stdout
     assert f"  {setting}: <row not shown: it holds a protected value>" in child.stdout
+
+
+def test_a_short_value_only_in_printed_text_not_made_from_it_must_be_a_token(tmp_path):
+    """The other side of that rule. The project `.env` is found from the
+    working directory, not made from a setting, so a short protected value
+    that appears by chance inside its folder's name — joined to the letters
+    around it — is judged in the printed line alone, as a token, and does not
+    hide the row whose source label it is; a row whose raw value holds it is
+    hidden. Here the canary is in the folder's name and in no setting the
+    rows were made from."""
+    canary = short_canary()
+    project = tmp_path / f"dir{canary}x"
+    project.mkdir()
+    (project / ".env").write_text("OLLAMA_LLM_MODEL=llama3\n", encoding="utf-8")
+    child = run_fresh(ENV_RESOLUTION, cwd=project, check=False, MY_PIN_PASSWORD=canary)
+    assert child.returncode == 0, child.stderr
+    assert f"  OLLAMA_LLM_MODEL=llama3  [{project / '.env'}]" in child.stdout
+    assert "<row not shown" not in child.stdout
+    assert "Where each setting comes from, highest first: exported" in child.stdout
 
 
 def test_a_switch_whose_name_looks_protected_hides_no_row(tmp_path):
@@ -894,18 +916,22 @@ def test_a_switch_whose_name_looks_protected_hides_no_row(tmp_path):
     assert "<row not shown" not in child.stdout
 
 
-@pytest.mark.parametrize("value, text, found", [
-    ("8zQ", "model-8zQ", True), ("8zQ", "model8zQ", False), ("8zQ", "8zQx", False),
-    ("8zQ", "8zQ", True), ("-8z", "model-8z", True), ("/", "a/b", True),
-    ("abcd", "xabcdx", True), (" 8zQ ", "model-8zQ", True), ("False", "x false y", False),
-    ("1", "a 1 b", False), ("   ", "a   b", False)])
-def test_what_counts_as_holding_a_protected_value(value, text, found):
-    """`protected.holds_protected`, the one rule: four characters or more
-    anywhere, fewer as a token, the value stripped as well as set, and the
-    values no credential has never."""
+@pytest.mark.parametrize("value, text, printed, raw", [
+    ("8zQ", "model-8zQ", True, True), ("8zQ", "model8zQ", False, True),
+    ("8zQ", "8zQx", False, True), ("8zQ", "8zQ", True, True), ("-8z", "model-8z", True, True),
+    ("/", "a/b", True, True), ("abcd", "xabcdx", True, True), (" 8zQ ", "model-8zQ", True, True),
+    ("8zQ", "https://h8zQ.example", False, True), ("8zQ", "model", False, False),
+    ("False", "x false y", False, False), ("1", "a 1 b", False, False),
+    ("   ", "a   b", False, False)])
+def test_what_counts_as_holding_a_protected_value(value, text, printed, raw):
+    """`protected.holds_protected`, the one rule. In printed text: four
+    characters or more anywhere, fewer as a token. In the raw values a text
+    was made from: anywhere, whatever the length. The value stripped as well
+    as set, and the values no credential has, never."""
     from ask_your_library import protected
-    assert protected.holds_protected([text], {"MY_SECRET": value}) is found
-    assert protected.holds_protected([text], {"MY_SETTING": value}) is False
+    assert protected.holds_protected([text], environ={"MY_SECRET": value}) is printed
+    assert protected.holds_protected([], [text], environ={"MY_SECRET": value}) is raw
+    assert protected.holds_protected([text], [text], environ={"MY_SETTING": value}) is False
 
 
 @pytest.mark.parametrize("content, said", [
@@ -934,6 +960,23 @@ def test_a_bad_config_env_under_a_protected_ayl_home_is_named_by_its_setting(tmp
     plain = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=ayl_home)
     assert plain.returncode == 2
     assert f"{Path(ayl_home) / 'config.env'}" in plain.stderr
+
+
+def test_a_bad_config_env_under_an_ayl_home_joined_to_a_short_pin_is_named_by_its_setting(
+        tmp_path):
+    """The same rule for config.py's import-time errors: a one- to
+    three-character protected value joined to a folder's name in AYL_HOME
+    (`home8zQ`) is no token of the printed path, and is found in AYL_HOME's
+    raw value."""
+    canary = short_canary()
+    ayl_home = tmp_path / f"home{canary}"
+    ayl_home.mkdir()
+    (ayl_home / "config.env").write_text("OLLAMA_URL\n", encoding="utf-8")
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=str(ayl_home),
+                      MY_PIN_PASSWORD=canary)
+    assert child.returncode == 2
+    assert canary not in child.stdout and canary not in child.stderr
+    assert "error: $AYL_HOME/config.env, line 1: no = on the line" in child.stderr
 
 
 # --- the two child processes, as they are started -------------------------------------
