@@ -896,6 +896,27 @@ def test_a_scratch_folder_swapped_in_the_middle_of_a_question_gets_none_of_the_r
         assert "the first passage" in next(iter(aside.values()))
 
 
+def test_the_eval_harness_s_results_folder_is_no_sink_and_its_scratchpads_are_written(
+        tmp_path):
+    """ADR-032 names the eval harness's results folder as no sink: it is in
+    the checkout by default, and its scratchpads are runs over the demo
+    corpus. The per-question check is the reader's scratch folder's, so the
+    harness's runs (`scratch_is_a_sink=False`) write there as before, while
+    the same folder as a reader's scratch folder is refused."""
+    from ask_your_library import runner
+    repo = work_tree(tmp_path / "checkout")
+    results = repo / "eval" / "results"
+    result = runner.run_question(ScratchGraph(), "q", [], results, lambda n, u: None,
+                                 lambda question: "", scratchpad_name="scratch-q.md",
+                                 scratch_is_a_sink=False)
+    assert result.ok
+    assert "the second passage" in (results / "scratch-q.md").read_text(encoding="utf-8")
+    with pytest.raises(home.WorkTreeRefusal, match="ASK_SCRATCH_DIR"):
+        runner.run_question(ScratchGraph(), "q", [], repo / "pads", lambda n, u: None,
+                            lambda question: "")
+    assert not (repo / "pads").exists()
+
+
 def test_scratch_of_the_web_chat_inside_a_work_tree_is_refused_before_anything_is_written(
         tmp_path, monkeypatch):
     repo = work_tree(tmp_path / "notes")

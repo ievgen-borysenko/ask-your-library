@@ -295,7 +295,8 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
                  on_event: Callable[[str, dict], None],
                  on_clarify: Callable[[str], str],
                  deadline_s: float | None = None,
-                 scratchpad_name: str | None = None) -> RunResult:
+                 scratchpad_name: str | None = None,
+                 scratch_is_a_sink: bool = True) -> RunResult:
     """One full pass of the graph for one question. Returns a RunResult.
 
     A failure inside the graph is part of the result (`failure`), not an
@@ -311,7 +312,11 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
     loop stops searching once it is spent and answers from what it found.
     `scratchpad_name` names the scratchpad inside `scratch_dir` instead of the
     generated one — for a caller that keeps one file per question id and
-    re-runs it (the eval harness); it is then truncated, not refused."""
+    re-runs it (the eval harness); it is then truncated, not refused.
+    `scratch_is_a_sink=False` is the eval harness's too: its results folder
+    (`EVAL_RESULTS_DIR`, in the checkout by default) is no sink of the
+    work-tree rule (ADR-032), so its scratchpads are not judged by it; the
+    reader's scratch folder, the CLI's and the web chat's, always is."""
     # Timestamp for humans browsing the dir, uuid so concurrent runs never share
     # a file (validate would otherwise confirm quotes against another run's text).
     # Created by `home.create_scratchpad`, for every question of the CLI and of
@@ -326,7 +331,7 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
     # name means to reuse it, so that one is truncated instead.
     scratchpad = create_scratchpad(scratch_dir, scratchpad_name
                                    or f"run-{int(time.time())}-{uuid.uuid4().hex[:8]}.md",
-                                   truncate=bool(scratchpad_name))
+                                   truncate=bool(scratchpad_name), judged=scratch_is_a_sink)
 
     reset_usage(deadline_s)     # metrics and the deadline clock are per question
     started = time.monotonic()

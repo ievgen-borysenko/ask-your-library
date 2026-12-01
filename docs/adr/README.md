@@ -1923,13 +1923,15 @@ the refusal of clause 2 and the upgrade page spell it.
 tree. A bare-repository setup whose work tree is elsewhere (`git --git-dir=~/.dotfiles
 --work-tree=~`), a `GIT_DIR` / `core.worktree` pointing from outside, another version-control system,
 and a synced folder are not detected, and a folder that becomes a work tree after a command checked
-it is caught only by the next command (or, for a `write_private` file, by its re-check). With a bare
+it is caught only by the next command (or, for a `write_private` file, by its re-check, and for a
+scratchpad by the next question or append). With a bare
 repository tracking the home folder, point `AYL_HOME` at a folder it does not track.
 
 **What is not a sink.** The demo corpus's downloads and prepared texts (`data/raw/`,
 `data/prepared/`, public-domain sources pinned by the manifest), the committed inputs, and the
 eval harness's results directory (`eval/results/`, gitignored, scratchpads of runs over the demo
-corpus, named by `EVAL_RESULTS_DIR`) are not checked: they are derived from the repository's own
+corpus, named by `EVAL_RESULTS_DIR`; the harness runs its questions with `scratch_is_a_sink=False`)
+are not checked: they are derived from the repository's own
 inputs, not the reader's books. The web chat's Chainlit configuration, translation and welcome page are
 generated from the package; they are written only after the chat database's check has passed.
 
