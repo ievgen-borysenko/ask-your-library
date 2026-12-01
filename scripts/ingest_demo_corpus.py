@@ -113,6 +113,31 @@ def shown(path: Path) -> str:
     except ValueError:
         return str(path)
 
+
+# Whether --cache-dir named the cache (`main`). Its every write is then judged
+# where it lands (`cache_output`); without it the checkout's own data/ is the
+# developer's documented layout (ADR-026), and nothing is judged.
+CACHE_NAMED = False
+
+
+def cache_output(path: Path) -> Path:
+    """`path`, a file or folder a --cache-dir run is about to write, create or
+    rename onto, judged where that would land, right before it: resolved, so a
+    link at the name — one an older cache left, pointing into a checkout —
+    counts where it points, and refused inside a git work tree unless
+    AYL_ALLOW_WORK_TREE=1, like the cache folders themselves
+    (`refuse_in_work_tree`, kind "demo"). An ordinary file, or a link to a
+    place in no work tree, is written as before. The folders are judged once
+    before the first write (`main`); a file inside one can still be a link,
+    and `write_text` and `open` follow it. Without --cache-dir, nothing."""
+    if CACHE_NAMED:
+        try:
+            refuse_in_work_tree(path, "demo")
+        except RuntimeError as error:
+            raise SystemExit(f"{path}: a file of the demo cache is not written into a "
+                             f"checkout. {error}") from None
+    return path
+
 WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
 
 
@@ -267,8 +292,8 @@ def save_prepared(entry: dict, chapters: list[tuple[str, str]], provenance: str)
         # book a part_regex in the manifest so sections carry their part.
         sys.exit(f"{entry['id']}: {len(dupes)} repeated chapter titles (e.g. {dupes[:3]}). "
                  f"Add a part_regex for this book in corpus/manifest.yaml.")
-    PREPARED_DIR.mkdir(parents=True, exist_ok=True)
-    prepared_path(entry).write_text(json.dumps({
+    cache_output(PREPARED_DIR).mkdir(parents=True, exist_ok=True)
+    cache_output(prepared_path(entry)).write_text(json.dumps({
         "note": entry["id"],
         # "Title — Author", matching the cards' H1 form — so the book field is
         # consistent across both tables and stays unambiguous as the corpus
@@ -334,7 +359,7 @@ def prepare_text(entries: list[dict], refetch: bool = False) -> None:
     reading the diff between the two is the point of the exercise, and a rerun
     that would overwrite one refuses (see refuse_overwriting_backups) before
     anything is downloaded or moved."""
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    cache_output(RAW_DIR).mkdir(parents=True, exist_ok=True)
     if refetch:
         refuse_overwriting_backups(entries)
     for entry in entries:
@@ -343,12 +368,13 @@ def prepare_text(entries: list[dict], refetch: bool = False) -> None:
         raw_file = RAW_DIR / f"pg{entry['pg_id']}.txt"
         if refetch and raw_file.exists():
             previous = backup_path(raw_file)
-            raw_file.replace(previous)
+            cache_output(raw_file).replace(cache_output(previous))
             print(f"  {entry['id']}: previous copy kept as {previous.name}")
         if not raw_file.exists():
             url = f"https://www.gutenberg.org/cache/epub/{entry['pg_id']}/pg{entry['pg_id']}.txt"
             print(f"  downloading {entry['id']} ...", flush=True)
-            raw_file.write_text(fetch_text(url), encoding="utf-8")
+            downloaded = fetch_text(url)
+            cache_output(raw_file).write_text(downloaded, encoding="utf-8")
             time.sleep(DOWNLOAD_PAUSE_S)
         verify_checksum(entry, raw_file)
         text = strip_boilerplate(raw_file.read_text(encoding="utf-8"))
@@ -460,7 +486,7 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
             sys.exit(f"{entry['id']}: no shipped transcript and transcription needs macOS "
                      f"(MLX Whisper). Restore {shipped.relative_to(REPO)} or run on a Mac.")
         item_dir = RAW_DIR / entry["ia_item"]
-        item_dir.mkdir(parents=True, exist_ok=True)
+        cache_output(item_dir).mkdir(parents=True, exist_ok=True)
         chapters = []
         for number, name in chapter_mp3s(entry["ia_item"]):
             mp3 = item_dir / local_chapter_name(number, ".mp3")
@@ -472,11 +498,12 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
                     url = f"https://archive.org/download/{entry['ia_item']}/{name}"
                     with requests.get(url, timeout=600, stream=True, headers=HEADERS) as r:
                         r.raise_for_status()
-                        with open(mp3, "wb") as fh:
+                        with open(cache_output(mp3), "wb") as fh:
                             for block in r.iter_content(1 << 20):
                                 fh.write(block)
                 print(f"  transcribing ch{number:02d} ({entry['id']}) ...", flush=True)
-                transcribe(mp3, txt)
+                # The transcriber writes `txt` itself, beside the mp3.
+                transcribe(mp3, cache_output(txt))
             chapters.append((f"Chapter {number}", txt.read_text(encoding="utf-8").strip()))
         save_prepared(entry, chapters, f"ia:{entry['ia_item']}")
 
@@ -1066,8 +1093,9 @@ def main(argv: list[str] | None = None) -> None:
         # run promises not to make.
         ap.error("--cache-dir keeps the checkout read-only, and --stage checksums writes "
                  "corpus/manifest.yaml: pin checksums from a run without --cache-dir")
-    global VERIFY_CHECKSUMS, RAW_DIR, PREPARED_DIR, WRITE_TOC
+    global VERIFY_CHECKSUMS, RAW_DIR, PREPARED_DIR, WRITE_TOC, CACHE_NAMED
     VERIFY_CHECKSUMS = not args.no_verify
+    CACHE_NAMED = bool(args.cache_dir)
     if args.cache_dir:
         RAW_DIR, PREPARED_DIR, WRITE_TOC = (args.cache_dir / "raw", args.cache_dir / "prepared",
                                             False)
@@ -1075,8 +1103,10 @@ def main(argv: list[str] | None = None) -> None:
         # so it is judged like every other place this machine writes (ADR-032,
         # kind "demo"): the folder and both subfolders, each resolved, so a
         # `raw` or `prepared` that is a link into a checkout counts where it
-        # points. Before the first write. Without --cache-dir the developer's
-        # layout, the checkout's own data/, is the documented one (ADR-026).
+        # points. Before the first write; and then each file, and each folder
+        # created inside, right before it is written (`cache_output`). Without
+        # --cache-dir the developer's layout, the checkout's own data/, is the
+        # documented one (ADR-026).
         try:
             for folder in (args.cache_dir, RAW_DIR, PREPARED_DIR):
                 refuse_in_work_tree(folder, "demo")

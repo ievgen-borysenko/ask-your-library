@@ -83,7 +83,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(demo, "get_embedder", lambda backend: Embedder())
     monkeypatch.setattr(demo, "DB_PATH", home / "demo" / "index")
     # main() rebinds these globals from --cache-dir; put the defaults back after
-    for name in ("RAW_DIR", "PREPARED_DIR", "WRITE_TOC", "VERIFY_CHECKSUMS"):
+    for name in ("RAW_DIR", "PREPARED_DIR", "WRITE_TOC", "VERIFY_CHECKSUMS", "CACHE_NAMED"):
         monkeypatch.setattr(demo, name, getattr(demo, name))
     return home
 
@@ -204,3 +204,51 @@ def test_a_cache_dir_outside_any_work_tree_is_not_judged_by_where_the_checkout_i
     cache = isolated / "demo" / "cache"
     demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
     assert (cache / "prepared" / "frankenstein.json").is_file()
+
+
+@pytest.mark.parametrize("name, target", [
+    ("prepared/frankenstein.json", "existing"), ("prepared/frankenstein.json", "dangling"),
+    ("raw/pg84.txt", "dangling")])
+def test_a_cache_file_linked_into_a_work_tree_is_not_written_through(isolated, tmp_path,
+                                                                     monkeypatch, name, target):
+    """Found by the merge gate: the folders of a named cache were judged and
+    the files in them were not, so a link an older cache left at a file's
+    name — pointing into a checkout — carried the write there: `write_text`
+    follows it, and creates the target when it is missing. Each file is now
+    judged where it lands right before it is written: refused without the
+    override, with the checkout's file as it was; written with it."""
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    tracked = repo / "tracked.txt"
+    if target == "existing":
+        tracked.write_text("as committed\n", encoding="utf-8")
+    cache = tmp_path / "outside-cache"
+    link = cache / name
+    link.parent.mkdir(parents=True)
+    link.symlink_to(tracked)
+    argv = ["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)]
+    with pytest.raises(SystemExit) as refused:
+        demo.main(argv)
+    message = str(refused.value.code)
+    assert f"{link}: a file of the demo cache is not written into a checkout" in message
+    assert "inside the git work tree" in message and "AYL_ALLOW_WORK_TREE=1" in message
+    assert link.is_symlink()
+    if target == "existing":
+        assert tracked.read_text(encoding="utf-8") == "as committed\n"
+    assert _written_in(repo) == (["tracked.txt"] if target == "existing" else [])
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    demo.main(argv)
+    assert tracked.read_text(encoding="utf-8") != "as committed\n"
+
+
+def test_a_cache_file_linked_outside_any_work_tree_is_written_as_before(isolated, tmp_path):
+    """The other half: a link at a cache file's name to a place in no work
+    tree is an ordinary cache file of the reader's, and is written."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    cache = tmp_path / "outside-cache"
+    (cache / "prepared").mkdir(parents=True)
+    (cache / "prepared" / "frankenstein.json").symlink_to(elsewhere / "frankenstein.json")
+    demo.main(["--starter", "--stage", "prepare-text", "--cache-dir", str(cache)])
+    assert '"note": "frankenstein"' in (elsewhere / "frankenstein.json").read_text(
+        encoding="utf-8")
