@@ -53,7 +53,9 @@ import logging
 import os
 import platform
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -66,7 +68,7 @@ import yaml
 
 from ask_your_library.bookkey import author_of, book_key, chunk_id, title_of
 from ask_your_library.config import DB_PATH, EMBED_BACKEND, confirm_db_path
-from ask_your_library.home import refuse_in_work_tree
+from ask_your_library.home import _held_path, refuse_in_work_tree, write_private
 from ask_your_library.embeddings import get_embedder
 from ask_your_library.index_meta import (CARDS_PREFIX, META_TABLE, check_index, chunk_lengths,
                                          expected_chunker, length_mismatch, read_index_meta,
@@ -481,17 +483,26 @@ def local_chapter_name(number: int, suffix: str) -> str:
 
 def transcribe(mp3: Path, out_txt: Path) -> None:
     """`out_txt`, the transcript of `mp3`, written by MLX Whisper in a child
-    process. The child opens its output by name when it has transcribed —
-    minutes after any check here — so it is never given a folder of the
-    cache: it writes into a staging folder of this run's own, made fresh by
-    `mkdtemp` (mode 0700, a name nobody knew in advance) inside the folder
-    `out_txt` goes to, which is judged first. When the child has returned,
-    its transcript is moved onto `out_txt` (`move_in_cache`): the folder
-    judged again right before, then an atomic replace that puts the file at
-    the name — a link someone left or put there meanwhile, pointing into a
-    checkout, is replaced, never written through. The staging folder is
-    removed whatever happened."""
-    staging = Path(tempfile.mkdtemp(prefix=".transcribe-", dir=cache_output(out_txt.parent)))
+    process that opens its output by pathname minutes after any check here.
+
+    So the child never gets a folder of the cache. It writes into a staging
+    folder of this run's own, made by `mkdtemp` in the system's temp folder
+    (mode 0700, a name nobody knew in advance), independent of the cache, and
+    held open by a descriptor from the start. When the child has returned,
+    its transcript is read through that descriptor, wherever the folder is by
+    then and through no link at the name, and published to `out_txt`
+    (`publish_in_cache`): the file and its folder judged where they land, a
+    fresh file made in that folder and renamed over the name, so it is copied
+    across file systems, never moved, and nothing is written through a link.
+    The staging folder is removed whatever happened, from its descriptor:
+    one moved into a checkout while the child ran is emptied and removed
+    where it went, and a link left at its old name is removed (the link, not
+    what it points to). `out_txt`'s folder is judged before the child
+    starts."""
+    cache_output(out_txt.parent)
+    staging = cache_output(Path(tempfile.mkdtemp(prefix="ayl-transcribe-")))
+    held = os.open(staging, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                   | getattr(os, "O_NOFOLLOW", 0))
     try:
         subprocess.run(
             ["caffeinate", "-i", "uvx", "--from", "mlx-whisper==0.4.3", "mlx_whisper",
@@ -500,12 +511,74 @@ def transcribe(mp3: Path, out_txt: Path) -> None:
              "--condition-on-previous-text", "False", "--verbose", "False"],
             check=True, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-        staged = staging / out_txt.name
-        if not staged.is_file() or staged.stat().st_size == 0:
+        try:
+            handle = os.open(out_txt.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                             dir_fd=held)
+        except OSError:
+            raise RuntimeError(f"no transcript for {mp3.name}") from None
+        with os.fdopen(handle, "rb") as staged:
+            text = staged.read().decode("utf-8")
+        if not text.strip():
             raise RuntimeError(f"empty transcript for {mp3.name}")
-        move_in_cache(staged, out_txt)
+        publish_in_cache(out_txt, text)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            remove_staging(staging, held)
+        finally:
+            os.close(held)
+
+
+def remove_staging(staging: Path, held: int) -> None:
+    """Remove the staging folder `held` is a descriptor of, and everything in
+    it, wherever it is now: its entries through the descriptor, never through
+    a path a link could redirect; the folder itself at `staging` when it is
+    still there, else where it went (the path the descriptor holds), with
+    any link someone left at `staging` removed as a link. Best effort: what
+    cannot be removed is left, and never anything outside the folder."""
+    for name in os.listdir(held):
+        try:
+            if stat.S_ISDIR(os.stat(name, dir_fd=held, follow_symlinks=False).st_mode):
+                shutil.rmtree(name, dir_fd=held)
+            else:
+                os.unlink(name, dir_fd=held)
+        except OSError:
+            pass
+    ours = os.fstat(held)
+    try:
+        there = os.lstat(staging)
+    except OSError:
+        there = None
+    try:
+        if there is not None and (there.st_dev, there.st_ino) == (ours.st_dev, ours.st_ino):
+            os.rmdir(staging)
+            return
+        if there is not None and stat.S_ISLNK(there.st_mode):
+            os.unlink(staging)
+        moved = _held_path(held)
+        if moved is not None:
+            os.rmdir(moved)
+    except OSError:
+        pass
+
+
+def publish_in_cache(path: Path, text: str) -> None:
+    """`text` at `path`, a file of the cache, through a checked destination.
+    With --cache-dir, `home.write_private` (kind "demo-cache"): the file and
+    its folder judged where they land, a fresh file created in the folder
+    through its descriptor (O_CREAT|O_EXCL|O_NOFOLLOW, 0600), fsynced, the
+    folder checked again, then renamed over the name; a link at the name is
+    refused, never followed. Without one, the developer's data/ layout
+    (ADR-026), the same fresh file and rename, unjudged."""
+    if CACHE_NAMED:
+        try:
+            write_private(path, text, "demo-cache")
+        except RuntimeError as error:
+            raise SystemExit(f"{path}: a file of the demo cache is not written into a "
+                             f"checkout. {error}") from None
+        return
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
@@ -539,7 +612,7 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
                             for block in r.iter_content(1 << 20):
                                 fh.write(block)
                 print(f"  transcribing ch{number:02d} ({entry['id']}) ...", flush=True)
-                # The transcriber writes `txt` through a staging folder.
+                # The transcriber writes `txt` through a staging folder of its own.
                 transcribe(mp3, txt)
             chapters.append((f"Chapter {number}", txt.read_text(encoding="utf-8").strip()))
         save_prepared(entry, chapters, f"ia:{entry['ia_item']}")

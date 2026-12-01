@@ -17,7 +17,9 @@
   `--force` is left alone and does not stop the index), each before anything is created or moved,
   and each file the demo build writes into a cache named with `--cache-dir`, where it lands, so a
   link left at a file's name is not written through: MLX Whisper writes a transcript into a
-  staging folder of the run's own, moved onto its name when the child has returned, and a rename
+  private staging folder in the system's temp folder, held by a descriptor, and the transcript is
+  published to the cache through `home.write_private` when the child has returned (the staging
+  folder is removed wherever it went), and a rename
   (`--refetch`) is judged by the folders that hold its two names, since it moves a link and never
   follows one. Read commands are refused too: `ayl ask`,
   `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared check

@@ -292,17 +292,24 @@ AUDIO = {"id": "time-machine", "title": "The Time Machine", "author": "H. G. Wel
          "source": "librivox", "ia_item": "item"}
 
 
+def _everything_in(repo):
+    """Every entry under `repo` but its `.git`, files and folders alike."""
+    return sorted(str(path.relative_to(repo)) for path in repo.rglob("*")
+                  if ".git" not in path.relative_to(repo).parts)
+
+
 def test_a_link_put_at_a_transcript_s_name_while_whisper_runs_is_not_written_through(
         audio_cache, tmp_path, monkeypatch):
     """Found by the merge gate: the transcript's name was judged before MLX
     Whisper started, and the child opened it by name minutes later, when it
     had transcribed — so a link put there meanwhile, pointing into a
     checkout, carried the child's write into the checkout's file without the
-    override. The child now writes into a staging folder of the run's own,
-    and its transcript is moved onto the name when it has returned: the link
-    is replaced, and the checkout's file stays as it was. The stub stands
-    where the child is, does what the gate's paused one did, and writes its
-    output by name, following links, as the real one does."""
+    override. The child now writes into a staging folder of its own in the
+    system's temp folder, and its transcript is published to the name
+    through a checked destination (`home.write_private`): a link there is
+    refused, never written through, and the checkout's file stays as it
+    was. The stub stands where the child is and writes its output by name,
+    following links, as the real one does."""
     repo, tracked = _checkout_file(tmp_path)
     started = []
 
@@ -315,21 +322,57 @@ def test_a_link_put_at_a_transcript_s_name_while_whisper_runs_is_not_written_thr
             out.write("the transcript\n")
 
     monkeypatch.setattr(demo.subprocess, "run", whisper)
+    with pytest.raises(SystemExit) as refused:
+        demo.prepare_audio([AUDIO], retranscribe=True)
+    assert "is a symlink" in str(refused.value.code)
+    assert tracked.read_text(encoding="utf-8") == "as committed\n"
+    assert started and not started[0].is_relative_to(audio_cache.parent.parent)
+    assert not started[0].exists() and not started[0].is_symlink(), "the staging is removed"
+    assert (audio_cache / "ch01.txt").is_symlink()
+    assert sorted(path.name for path in audio_cache.iterdir()) == ["ch01.mp3", "ch01.txt"]
+    assert _everything_in(repo) == ["tracked.txt"]
+
+
+def test_a_staging_folder_moved_into_a_checkout_leaves_nothing_there(audio_cache, tmp_path,
+                                                                     monkeypatch):
+    """Found by the merge gate: the staging folder sat inside the cache, and
+    a Whisper that moved it into a checkout, left a link at its old name and
+    then opened the output path it was given wrote into the checkout; the
+    move was refused, but the cleanup could not follow the link and left the
+    transcript there. The staging folder is now a private one in the
+    system's temp folder, held by a descriptor from the start: the
+    transcript is read through it and published to the cache, and the
+    folder is emptied and removed where it went, the link at its old name
+    with it. The checkout's file stays as it was, and nothing is left in the
+    checkout."""
+    repo, tracked = _checkout_file(tmp_path)
+    started = []
+
+    def whisper(argv, **kwargs):
+        out_dir = Path(argv[argv.index("--output-dir") + 1])
+        name = argv[argv.index("--output-name") + 1]
+        started.append(out_dir)
+        moved = repo / "moved-staging"
+        os.rename(out_dir, moved)
+        out_dir.symlink_to(moved, target_is_directory=True)
+        with open(out_dir / f"{name}.txt", "w", encoding="utf-8") as out:
+            out.write("the transcript\n")
+
+    monkeypatch.setattr(demo.subprocess, "run", whisper)
     demo.prepare_audio([AUDIO], retranscribe=True)
     assert tracked.read_text(encoding="utf-8") == "as committed\n"
-    assert started and started[0].parent == audio_cache and started[0] != audio_cache
+    assert _everything_in(repo) == ["tracked.txt"], "nothing is left in the checkout"
+    assert not started[0].exists() and not started[0].is_symlink()
     transcript = audio_cache / "ch01.txt"
     assert not transcript.is_symlink()
     assert transcript.read_text(encoding="utf-8") == "the transcript\n"
-    assert sorted(path.name for path in audio_cache.iterdir()) == ["ch01.mp3", "ch01.txt"], (
-        "the staging folder is removed")
-    assert _written_in(repo) == ["tracked.txt"]
+    assert sorted(path.name for path in audio_cache.iterdir()) == ["ch01.mp3", "ch01.txt"]
 
 
 def test_a_transcript_whose_folder_is_in_a_work_tree_is_refused_before_whisper_starts(
         audio_cache, tmp_path, monkeypatch):
     """The other half: where the transcript goes is still judged — the folder,
-    before the child starts and again right before the move. In a work tree
+    before the child starts and again when it is published. In a work tree
     it is refused, with nothing started and nothing written there."""
     repo, _ = _checkout_file(tmp_path)
     (repo / "item").mkdir()
