@@ -40,7 +40,6 @@ import logging
 import os
 import sys
 import re
-import secrets
 import contextlib
 import sqlite3
 import stat
@@ -213,16 +212,13 @@ if not any(m.cls is TrustedHostMiddleware for m in chainlit_app.user_middleware)
 CHAINLIT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Login tokens need a stable secret, or every server restart logs everyone
-# out. Generated once and persisted to a file (gitignored).
-_secret_file = CHAINLIT_DIR / "auth-secret"
+# out. Generated once and persisted to a file (gitignored), never through a
+# link or a second name at it (`launcher.auth_secret`).
 if not os.environ.get("CHAINLIT_AUTH_SECRET"):   # unset OR empty (a copied .env.example)
-    if not _secret_file.exists():
-        # 0600 from the first byte: no world-readable window before a chmod
-        _fd = os.open(_secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
-        with os.fdopen(_fd, "w") as _f:
-            _f.write(secrets.token_hex(32))
-    _secret_file.chmod(stat.S_IRUSR | stat.S_IWUSR)  # the secret signs login tokens
-    os.environ["CHAINLIT_AUTH_SECRET"] = _secret_file.read_text().strip()
+    try:
+        os.environ["CHAINLIT_AUTH_SECRET"] = launcher.auth_secret(CHAINLIT_DIR)
+    except RuntimeError as _refusal:
+        raise SystemExit(str(_refusal)) from None
 
 # Refuse to serve with the placeholder password: a "local" demo has a habit of
 # ending up port-forwarded. AYL_ALLOW_DEFAULT_LOGIN=1 acknowledges the risk.

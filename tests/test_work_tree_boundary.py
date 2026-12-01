@@ -1209,7 +1209,7 @@ def test_ayl_ui_refuses_in_one_line_before_the_server_starts(tmp_path, monkeypat
     assert "inside the git work tree" in err and "Traceback" not in err
 
 
-@pytest.mark.parametrize("name", ["chat.db", "chat.db-wal"])
+@pytest.mark.parametrize("name", ["chat.db", "chat.db-wal", "auth-secret"])
 def test_a_link_at_the_chat_database_that_points_into_a_work_tree_is_refused(
         tmp_path, monkeypatch, capsys, name):
     """SQLite follows a symlink at `chat.db` and writes its journal beside the
@@ -1232,6 +1232,47 @@ def test_a_link_at_the_chat_database_that_points_into_a_work_tree_is_refused(
     monkeypatch.setenv(OVERRIDE, "1")
     launcher.refuse_work_tree()
     assert capsys.readouterr().err.count(NOTE + "the web chat's database") == 1
+
+
+@pytest.mark.parametrize("planted", ["a link into a checkout", "a dangling link",
+                                     "a hard link to a checkout file"])
+def test_the_auth_secret_is_never_read_or_chmodded_through_a_link_or_a_second_name(
+        tmp_path, planted):
+    """Found in review: the web chat minted its auth secret if the name did
+    not exist, then chmodded it and read it as the key that signs every
+    login token, both following a link at the name: a link into a checkout
+    had that file's mode changed and its text taken as the key, and a
+    dangling one failed with FileExistsError. A link or a second name at it
+    is now refused, with the file it reaches left as it was."""
+    repo = work_tree(tmp_path / "notes")
+    tracked = repo / "key.txt"
+    tracked.write_text("not a secret\n", encoding="utf-8")
+    tracked.chmod(0o644)
+    chat = tmp_path / "outside" / ".chainlit"
+    chat.mkdir(parents=True)
+    if planted == "a link into a checkout":
+        (chat / "auth-secret").symlink_to(tracked)
+    elif planted == "a dangling link":
+        (chat / "auth-secret").symlink_to(repo / "missing")
+    else:
+        os.link(tracked, chat / "auth-secret")
+    with pytest.raises(RuntimeError, match="a new one is made at the next start"):
+        launcher.auth_secret(chat)
+    assert tracked.read_text(encoding="utf-8") == "not a secret\n"
+    assert tracked.stat().st_mode & 0o777 == 0o644
+    assert not (repo / "missing").exists()
+
+
+def test_the_auth_secret_is_minted_private_once_and_read_back(tmp_path):
+    """The other half: a missing secret is minted at 0600 and the same key is
+    read on every later start, its mode put back if it drifted."""
+    chat = tmp_path / ".chainlit"
+    chat.mkdir()
+    first = launcher.auth_secret(chat)
+    assert len(first) == 64 and (chat / "auth-secret").stat().st_mode & 0o777 == 0o600
+    (chat / "auth-secret").chmod(0o644)
+    assert launcher.auth_secret(chat) == first
+    assert (chat / "auth-secret").stat().st_mode & 0o777 == 0o600
 
 
 # --- the demo library and its cache --------------------------------------------

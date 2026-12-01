@@ -28,13 +28,16 @@ checkout's older `.chainlit/chat.db` still read where it is until the sunset.
 Both it and the scratchpads are refused inside a git work tree before anything
 of the web chat is written (`refuse_work_tree`, ADR-032).
 """
+import errno
 import hashlib
 import ipaddress
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -239,6 +242,8 @@ def scratch_dir() -> Path:
 
 # The chat database and the journal files SQLite keeps beside it.
 CHAT_DB_FILES = ("chat.db", "chat.db-wal", "chat.db-shm", "chat.db-journal")
+# The key that signs the server's login tokens, beside the chat database.
+AUTH_SECRET = "auth-secret"
 
 
 def refuse_work_tree() -> None:
@@ -256,7 +261,8 @@ def refuse_work_tree() -> None:
     The folder alone is not enough: SQLite follows a symlink at `chat.db`, and
     writes its journal beside the file it resolves to, so the database file
     and its journal names are judged too, each resolved — a link planted at
-    any of them that points into a work tree is refused like the folder."""
+    any of them that points into a work tree is refused like the folder; and
+    the auth secret, which is minted and chmodded there (`auth_secret`)."""
     chat = chainlit_dir()
     legacy = None if os.environ.get("AYL_CHAINLIT_DIR") else legacy_chat_db()
     try:
@@ -266,9 +272,54 @@ def refuse_work_tree() -> None:
             raise
         raise home.WorkTreeRefusal(f"{error} It is the old default, the checkout's "
                                    f".chainlit/chat.db: {legacy_chat_db_move(legacy)}.") from None
-    for name in CHAT_DB_FILES:
+    for name in (*CHAT_DB_FILES, AUTH_SECRET):
         home.refuse_in_work_tree(chat / name, "chat")
     home.refuse_in_work_tree(scratch_dir(), "scratch")
+
+
+def auth_secret(chat: Path) -> str:
+    """The key that signs this server's login tokens, `chat/auth-secret`:
+    minted on the first start (0600 from the first byte), read on every later
+    one.
+
+    Never through a link at its name and never from a file with another name
+    too: either would make a file this program never wrote the signing key
+    (a checkout's, or one somebody else can read), and setting its mode to
+    0600 would change that file. So it is made with O_EXCL|O_NOFOLLOW, opened
+    with O_NOFOLLOW, judged on its descriptor (a regular file with one name),
+    and its mode set through the descriptor. A refusal is a RuntimeError with
+    the sentence, naming no path that holds a protected value."""
+    path = Path(chat) / AUTH_SECRET
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        made = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+    except FileExistsError:
+        pass                                  # one already there, or a link at its name
+    else:
+        with os.fdopen(made, "w") as out:
+            out.write(secrets.token_hex(32))
+    tail = ("so it is not read as the key that signs every login token, nor its mode changed. "
+            "Remove it; a new one is made at the next start.")
+    try:
+        handle = os.open(path, os.O_RDONLY | nofollow)
+    except OSError as error:
+        if error.errno != errno.ELOOP:
+            raise
+        raise RuntimeError(home.screened(
+            f"{path} is a link, {tail}",
+            f"The web chat's auth secret ({home.HIDDEN}) is a link, {tail}",
+            path, kind="chat")) from None
+    with os.fdopen(handle, "r", encoding="utf-8") as secret:
+        held = os.fstat(secret.fileno())
+        if not stat.S_ISREG(held.st_mode) or held.st_nlink > 1:
+            why = ("is not a regular file" if not stat.S_ISREG(held.st_mode)
+                   else "has another name too (a hard link to a file elsewhere)")
+            raise RuntimeError(home.screened(
+                f"{path} {why}, {tail}",
+                f"The web chat's auth secret ({home.HIDDEN}) {why}, {tail}",
+                path, kind="chat"))
+        os.fchmod(secret.fileno(), 0o600)
+        return secret.read().strip()
 
 
 def checked_host(host: str) -> str:
