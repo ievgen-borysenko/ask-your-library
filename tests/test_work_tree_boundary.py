@@ -1268,6 +1268,35 @@ def test_write_private_inside_a_work_tree_is_refused_and_passes_with_the_overrid
     assert capsys.readouterr().err.count(NOTE) == 1
 
 
+def test_write_private_judges_the_folder_it_opened_before_making_anything_there(
+        tmp_path, monkeypatch):
+    """Found in review: `write_private` judged the folder's resolved path,
+    opened it, and made its temporary file there before judging again, so a
+    folder on the path swapped for a link into a work tree between the check
+    and the open had the file made inside the work tree, if only until the
+    re-check removed it. The folder the descriptor holds is now judged right
+    after the open, before anything is made in it."""
+    repo = work_tree(tmp_path / "notes")
+    (repo / "inner").mkdir()
+    (tmp_path / "outer" / "inner").mkdir(parents=True)
+    checked = (tmp_path / "outer" / "inner").resolve()
+    real_open, made = os.open, []
+
+    def opening(path, flags, *args, **kwargs):
+        if flags & getattr(os, "O_DIRECTORY", 0) and Path(path) == checked:
+            (tmp_path / "outer").rename(tmp_path / "outer-aside")
+            (tmp_path / "outer").symlink_to(repo, target_is_directory=True)
+        elif flags & os.O_CREAT:
+            made.append(path)
+        return real_open(path, flags, *args, **kwargs)
+    monkeypatch.setattr(os, "open", opening)
+    with pytest.raises(home.WorkTreeRefusal, match="inside the git work tree"):
+        home.write_private(tmp_path / "outer" / "inner" / "config.env", "X=1\n")
+    monkeypatch.undo()
+    assert made == [], "nothing was made in the folder that was opened"
+    assert list((repo / "inner").iterdir()) == []
+
+
 def test_write_private_re_check_honours_the_override_the_same_way(tmp_path, monkeypatch):
     """The folder turns into a work tree between the write and the rename:
     refused without the override, let through with it."""

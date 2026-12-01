@@ -628,6 +628,11 @@ def write_private(path: Path, text: str | bytes | Iterable[bytes], kind: str | N
     directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
     temporary = f".{path.name}.{secrets.token_hex(8)}.tmp"
     try:
+        # The folder actually opened, judged before anything is made in it: a
+        # folder on the path swapped for a link between the check above and
+        # the open lands the descriptor elsewhere (`create_scratchpad` does
+        # the same).
+        refuse_in_work_tree(_held_path(directory) or folder, kind)
         if forbidden(directory):
             raise RuntimeError(refusal_text)
         handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600,
