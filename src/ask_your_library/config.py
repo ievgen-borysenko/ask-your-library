@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from dotenv import dotenv_values, load_dotenv
 
+from . import protected
 from .hints import command
 
 # --- where a setting comes from (ADR-027) --------------------------------------
@@ -46,12 +47,26 @@ def project_env(start: Path | None = None) -> Path | None:
                  if (folder / ".env").is_file()), None)
 
 
-def _unreadable(path: Path, error: Exception) -> None:
+def _shown(path: Path, made_from: str | None, label: str) -> str:
+    """A configuration file's path as an error at import prints it: whole,
+    unless the path or the raw value of the setting it was made from
+    (`made_from`: AYL_HOME for `config.env`) holds a protected value, and
+    then `label`, which names the file by the setting alone. These errors
+    come before any other check can run — `ayl init --print-env-resolution`
+    included — and a `.env` may interpolate a key into AYL_HOME; the path is
+    normalised on the way (`Path` collapses `//` and `/./`), so the raw value
+    is judged as well as the printed path (`protected.holds_protected`, the
+    rule that command prints every line by). Compare-only."""
+    raw = (os.environ.get(made_from) or "") if made_from else ""
+    return label if protected.holds_protected((str(path), raw)) else str(path)
+
+
+def _unreadable(shown: str, error: Exception) -> None:
     """A configuration file that cannot be read stops the process with one
-    line naming it and exit status 2 — the status every configuration
-    refusal of `ayl init` and the installer uses — instead of a traceback
-    out of an import."""
-    print(f"error: {path} cannot be read ({type(error).__name__}): every command reads it at its "
+    line naming it (`shown`, from `_shown`) and exit status 2 — the status
+    every configuration refusal of `ayl init` and the installer uses —
+    instead of a traceback out of an import."""
+    print(f"error: {shown} cannot be read ({type(error).__name__}): every command reads it at its "
           f"start. Fix its permissions or its encoding (UTF-8), or move it aside, and run again.",
           file=sys.stderr)
     raise SystemExit(2)
@@ -65,11 +80,13 @@ def _config_env_values(path: Path) -> dict:
     """`$AYL_HOME/config.env` as python-dotenv reads it — after refusing the
     two forms the installer's reader refuses, with the same one-line message:
     a line with no `=` (python-dotenv holds the name with no value) and a
-    `${...}` (which it expands). `ayl init` writes neither."""
+    `${...}` (which it expands). `ayl init` writes neither. The file is named
+    in either message as `_shown` allows."""
+    shown = _shown(path, "AYL_HOME", "$AYL_HOME/config.env")
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        _unreadable(path, error)
+        _unreadable(shown, error)
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -79,7 +96,7 @@ def _config_env_values(path: Path) -> dict:
                   "a ${...} interpolation, which python-dotenv expands from the environment"
                   if "${" in stripped.split("=", 1)[1] else None)
         if reason:
-            print(f"error: {path}, line {number}: {reason}. {CONFIG_ENV_LINE_RULE}",
+            print(f"error: {shown}, line {number}: {reason}. {CONFIG_ENV_LINE_RULE}",
                   file=sys.stderr)
             raise SystemExit(2)
     return dotenv_values(path)
@@ -91,7 +108,9 @@ if PROJECT_ENV is not None:
     try:
         load_dotenv(PROJECT_ENV)
     except (OSError, UnicodeDecodeError) as _error:
-        _unreadable(PROJECT_ENV, _error)
+        # Found from the working directory, not made from a setting; judged
+        # all the same, as every path an error here prints is.
+        _unreadable(_shown(PROJECT_ENV, None, "the project's .env"), _error)
 
 # --- storage ---------------------------------------------------------------
 # The reader's own folder, OUTSIDE any checkout (ADR-026): the home of what this

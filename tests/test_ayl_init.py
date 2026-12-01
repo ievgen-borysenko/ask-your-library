@@ -790,7 +790,7 @@ def test_a_protected_value_is_not_printed_from_a_path_normalised_out_of_its_form
     so a protected value interpolated into AYL_HOME or LIBRARY_DB_PATH no
     longer matched the printed form, and parts of it were printed in the
     header, a `config.env` source label and the closing line. Each part is a
-    canary built here at run time, PROTECTED_MATCH_MIN characters or more,
+    canary built here at run time, protected.MATCH_MIN characters or more,
     and none of them is in either stream, whatever the normalisation did."""
     import secrets
     parts = {name: "cnry" + secrets.token_hex(8) for name in ("a", "b")}
@@ -822,6 +822,118 @@ def test_a_protected_value_is_not_printed_from_a_path_normalised_out_of_its_form
         assert "Where each setting comes from, highest first: exported" in out, (
             "a header made from nothing protected is printed as it was")
     assert "  LLM_BACKEND=" in out, "a line holding nothing protected is printed as it was"
+
+
+ENV_RESOLUTION = ("from ask_your_library import ayl\n"
+                  "raise SystemExit(ayl.main(['init', '--print-env-resolution']))")
+
+
+def short_canary() -> str:
+    """A protected value shorter than protected.MATCH_MIN, built at run time: a
+    digit, a lower-case and an upper-case letter, the shape of the gate's
+    `8zQ`."""
+    import secrets
+    import string
+    return (secrets.choice(string.digits) + secrets.choice(string.ascii_lowercase)
+            + secrets.choice(string.ascii_uppercase))
+
+
+def as_token(value: str, text: str) -> bool:
+    """Whether `value` is in `text` with no letter or digit on either side."""
+    import re
+    return re.search(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", text) is not None
+
+
+def test_a_protected_value_is_not_printed_from_a_url_cut_to_its_host(tmp_path):
+    """Found by the merge gate: an endpoint row is printed as `scheme://host`,
+    so a protected value interpolated into the URL across the host and the
+    path was cut on the way to the line, and the part in the host was
+    printed — the line no longer held the value whole. The row's raw value is
+    judged too. Both parts are canaries built here at run time."""
+    import secrets
+    host, rest = "cnry" + secrets.token_hex(6), "cnry" + secrets.token_hex(6)
+    value = f"{host}.example/{rest}"
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_SERVICE_TOKEN=value,
+                      OLLAMA_URL=f"https://{value}")
+    assert child.returncode == 0, child.stderr
+    for part in (host, rest):
+        assert part not in child.stdout and part not in child.stderr
+    assert "  OLLAMA_URL: <row not shown: it holds a protected value>" in child.stdout
+    assert "  LLM_BACKEND=" in child.stdout, "a line holding nothing protected is printed"
+
+
+@pytest.mark.parametrize("setting, shape", [
+    ("OLLAMA_LLM_MODEL", "model-{v}"), ("OLLAMA_EMBED_MODEL", "{v}"),
+    ("OLLAMA_URL", "https://{v}.example"), ("OLLAMA_URL", "https://h.example/{v}")],
+    ids=["inside-a-model", "whole-model", "url-host", "url-path"])
+def test_a_short_protected_value_is_not_printed_inside_a_row(tmp_path, setting, shape):
+    """Found by the merge gate: a protected value shorter than
+    protected.MATCH_MIN was matched only as a whole printed field, so
+    `MY_PIN_PASSWORD=8zQ` with `OLLAMA_LLM_MODEL=model-8zQ` printed it. It is
+    now matched as a delimited token, in the line and in the raw value — the
+    last case is cut out of the printed URL, and only the raw value holds it."""
+    canary = short_canary()
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_PIN_PASSWORD=canary,
+                      **{setting: shape.format(v=canary)})
+    assert child.returncode == 0, child.stderr
+    assert not as_token(canary, child.stdout) and not as_token(canary, child.stderr)
+    assert f"  {setting}: <row not shown: it holds a protected value>" in child.stdout
+
+
+def test_a_switch_whose_name_looks_protected_hides_no_row(tmp_path):
+    """`TOKENIZERS_PARALLELISM=false` and zsh's `KEYTIMEOUT=1` are named like
+    credentials and hold values no credential has: they are not matched, so
+    the tracing rows that print `false` and the rows holding a `1` are
+    printed as they are."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, TOKENIZERS_PARALLELISM="false",
+                      KEYTIMEOUT="1", LANGCHAIN_TRACING_V2="false",
+                      OLLAMA_EMBED_MODEL="bge-m3:1")
+    assert child.returncode == 0, child.stderr
+    assert "  LANGCHAIN_TRACING_V2=false  [exported]" in child.stdout
+    assert "  OLLAMA_EMBED_MODEL=bge-m3:1  [exported]" in child.stdout
+    assert "<row not shown" not in child.stdout
+
+
+@pytest.mark.parametrize("value, text, found", [
+    ("8zQ", "model-8zQ", True), ("8zQ", "model8zQ", False), ("8zQ", "8zQx", False),
+    ("8zQ", "8zQ", True), ("-8z", "model-8z", True), ("/", "a/b", True),
+    ("abcd", "xabcdx", True), (" 8zQ ", "model-8zQ", True), ("False", "x false y", False),
+    ("1", "a 1 b", False), ("   ", "a   b", False)])
+def test_what_counts_as_holding_a_protected_value(value, text, found):
+    """`protected.holds_protected`, the one rule: four characters or more
+    anywhere, fewer as a token, the value stripped as well as set, and the
+    values no credential has never."""
+    from ask_your_library import protected
+    assert protected.holds_protected([text], {"MY_SECRET": value}) is found
+    assert protected.holds_protected([text], {"MY_SETTING": value}) is False
+
+
+@pytest.mark.parametrize("content, said", [
+    (b"OLLAMA_URL\n", "$AYL_HOME/config.env, line 1: no = on the line"),
+    (b"\xff\xfe\x00", "$AYL_HOME/config.env cannot be read (UnicodeDecodeError)")],
+    ids=["malformed", "unreadable"])
+def test_a_bad_config_env_under_a_protected_ayl_home_is_named_by_its_setting(tmp_path, content,
+                                                                             said):
+    """Found in review: config.py refuses a malformed or unreadable
+    `config.env` at import, before `--print-env-resolution` or any other
+    check runs, and named the file by its path, which is made from AYL_HOME.
+    An AYL_HOME holding a protected value — here across a `//` that the path
+    collapses, so only the raw value holds it whole — is named
+    `$AYL_HOME/config.env` instead. Without one, the path is printed."""
+    import secrets
+    parts = ["cnry" + secrets.token_hex(6) for _ in range(2)]
+    ayl_home = f"{tmp_path}/{parts[0]}//{parts[1]}"
+    os.makedirs(ayl_home)
+    Path(ayl_home, "config.env").write_bytes(content)
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=ayl_home,
+                      MY_SERVICE_TOKEN=f"{parts[0]}//{parts[1]}")
+    assert child.returncode == 2
+    for part in parts:
+        assert part not in child.stdout and part not in child.stderr
+    assert f"error: {said}" in child.stderr and "Traceback" not in child.stderr
+    plain = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=ayl_home)
+    assert plain.returncode == 2
+    assert f"{Path(ayl_home) / 'config.env'}" in plain.stderr
 
 
 # --- the two child processes, as they are started -------------------------------------

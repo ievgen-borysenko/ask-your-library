@@ -45,7 +45,7 @@ import lancedb
 import yaml
 from dotenv import dotenv_values
 
-from . import config, dataflow, home, ollama, preflight
+from . import config, dataflow, home, ollama, preflight, protected
 from .bookkey import book_key
 from .cli import package_version, say
 from .embeddings import OllamaEmbedder, OpenRouterEmbedder
@@ -123,7 +123,6 @@ CATALOGUE_QUESTION = _T["starter_catalog"]["en"]
 RESOLVED = (*dataflow.DATA_FLOW_VARS, "OLLAMA_LLM_MODEL", "OLLAMA_EMBED_MODEL",
             "ORCHESTRATOR_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_ENV_FILE",
             "LIBRARY_DB_PATH", "AYL_HOME", home.ALLOW_WORK_TREE)
-PROTECTED_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 
 # --- printing -------------------------------------------------------------------
@@ -241,10 +240,10 @@ def switch_problems() -> list[str]:
                        f"neither (not shown)" + ("" if BLANK_IS_DEFAULT[name] else
                                                  " (blank is not the default for this one)"))
             source = config.setting_source(name)
-            found.append(held_back(f"{name} [{source}] is not a backend: {allowed}", (source,),
+            found.append(held_back(f"{name} [{source}] is not a backend: {allowed}",
                                    f"{name} is not a backend: {allowed}; where it was set is "
                                    f"not shown either, as it holds a protected value",
-                                   paths_from=path_settings(source)))
+                                   made_from=path_settings(source)))
     return found
 
 
@@ -478,12 +477,6 @@ def ask(question: str) -> bool:
 
 # --- --print-env-resolution -----------------------------------------------------
 
-# Below this length a protected value is matched only as a whole printed field:
-# a 1-3 character value is no credential, and looked for INSIDE a line it
-# would hide every line holding that digit or letter.
-PROTECTED_MATCH_MIN = 4
-
-
 def path_settings(source: str) -> tuple[str, ...]:
     """The settings the path in a source label is made from: AYL_HOME for the
     `config.env` one; none for `exported`, `default` or the project's `.env`,
@@ -491,84 +484,82 @@ def path_settings(source: str) -> tuple[str, ...]:
     return ("AYL_HOME",) if source == str(config.HOME_CONFIG) else ()
 
 
-def held_back(line: str, fields: tuple[str, ...], instead: str,
-              paths_from: tuple[str, ...] = ()) -> str:
+def held_back(line: str, instead: str, made_from: tuple[str, ...] = ()) -> str:
     """The one gate every line of `--print-env-resolution` goes through:
     `line` as it is when it holds the value of no protected variable — one
-    whose NAME carries a part of `PROTECTED_NAME_PARTS`, whatever row it is
+    whose NAME carries a part of `protected.NAME_PARTS`, whatever row it is
     in — and otherwise `instead`, a constant that names only the setting.
+    The rule is `protected.holds_protected`, the one `config` judges the paths
+    in its import-time errors by: a value of `protected.MATCH_MIN` characters
+    or more is looked for anywhere, a shorter one as a delimited token
+    (`model-8zQ`, `https://8zQ.example`), and values no credential has —
+    `true`, `false`, `yes`, `no`, `on`, `off`, `0`, `1`, any case — are not
+    matched, so a `TOKENIZERS_PARALLELISM=false` hides no row.
 
     It compares and nothing else: no protected value is returned, kept or
     substituted into anything, so a value that turns up in an unexpected
     place — interpolated by a `.env` into a model name, or into AYL_HOME and
     so into the path of the `config.env` a row names as its source — hides
-    the whole line rather than a part someone thought of. A value of
-    PROTECTED_MATCH_MIN characters or more is looked for anywhere in the
-    line; a shorter one only as one of the printed `fields`, whole.
+    the whole line rather than a part someone thought of.
 
-    A path is not printed as it was set: `Path` collapses `//` and `/./` and
-    drops a trailing `/.`, and `resolve()` removes `..`, so a value
-    interpolated into AYL_HOME or LIBRARY_DB_PATH reaches the line in a form
-    the comparison above does not find, with part of it shown. A line that
-    prints a path made from a setting names that setting in `paths_from`, and
-    the setting's value is judged as the line is, by the same rule (whole
-    when shorter): a protected value in it hides the line, whatever became of
-    the value on the way to the path."""
-    settings = tuple(os.environ.get(setting) or "" for setting in paths_from)
-    for name, value in os.environ.items():
-        if not value or not any(part in name for part in PROTECTED_NAME_PARTS):
-            continue
-        if value in fields or value in settings:
-            return instead
-        if len(value) >= PROTECTED_MATCH_MIN and any(value in text for text in (line, *settings)):
-            return instead
-    return line
+    A line is judged by what it prints AND by the raw value of every setting
+    it was made from (`made_from`, read from the environment here), because
+    the printed form is not the value as set: a URL is cut to its scheme and
+    host, and a path is normalised (`//` and `/./` collapsed, a trailing `/.`
+    dropped, `..` resolved). Either can print part of a protected value that
+    the line no longer holds whole; the raw value still holds all of it."""
+    raw = tuple(os.environ.get(setting) or "" for setting in made_from)
+    return instead if protected.holds_protected((line, *raw)) else line
 
 
 def print_env_resolution() -> int:
     """Where each setting came from, and its value — never a protected one.
     A protected variable's own row says only that it is set and how long it
-    is; every line, its own included, then goes through `held_back`, which
-    prints it unchanged or replaces it whole with a line naming the setting
-    (a protected value anywhere else is pre-existing, found in review). The
-    three kinds of line that print a path made from AYL_HOME or
-    LIBRARY_DB_PATH — the header, a `config.env` source label, the index of
-    the closing line — name those settings to it (`paths_from`)."""
+    is, and the override's only the state the check reads; every line, those
+    included, then goes through `held_back`, which prints it unchanged or
+    replaces it whole with a line naming the setting. Each line names to it
+    the settings it was made from (`made_from`): a row whose value is printed
+    in any form, its own setting; a `config.env` source label, the header and
+    the index of the closing line, the settings their paths come from."""
     project = (described(config.PROJECT_ENV) if config.PROJECT_ENV is not None
                else "the project's .env (none found)")
     say(held_back("Where each setting comes from, highest first: exported, then "
                   f"{project}, then "
                   f"{config.HOME_CONFIG}{'' if config.HOME_CONFIG.is_file() else ' (absent)'}, "
-                  f"then the default.", (),
+                  f"then the default.",
                   "Where each setting comes from: <line not shown: it holds a protected value>",
-                  paths_from=("AYL_HOME",)))
+                  made_from=("AYL_HOME",)))
     for name in RESOLVED:
         value = os.environ.get(name)
+        # The setting's own value is judged only when the row prints it in
+        # some form: a protected row prints its length, the override's its
+        # state, and judging those by their own value would hide every one.
+        printed = ()
         if value is None:
             shown = "(unset)"
         elif name == home.ALLOW_WORK_TREE:
             # Only the state the check reads, never the value: a `.env` may
             # interpolate it from anything (`${...}`).
             shown = "1 (set)" if home.work_tree_allowed() else "ignored: not 1"
-        elif any(part in name for part in PROTECTED_NAME_PARTS):
+        elif protected.is_protected_name(name):
             shown = f"<set, {len(value)} chars>" if value else "(blank)"
         elif name in dataflow.ENDPOINT_VARS:
-            shown = dataflow.shown_url(value) if value else "(blank)"
+            shown, printed = (dataflow.shown_url(value) if value else "(blank)"), (name,)
         else:
             # Not a URL (a model name, a path, a flag): as it is, unless it
             # holds an @, which no value of these needs.
-            shown = dataflow.NOT_SHOWN if "@" in value else value
+            shown, printed = (dataflow.NOT_SHOWN if "@" in value else value), (name,)
         source = config.setting_source(name)
-        say(held_back(f"  {name}={shown}  [{source}]", (shown, source),
+        say(held_back(f"  {name}={shown}  [{source}]",
                       f"  {name}: <row not shown: it holds a protected value>",
-                      paths_from=path_settings(source)))
+                      made_from=printed + path_settings(source)))
     index = str(config.DB_PATH)
     # Both, whichever clause chose the index: the one that did not is unset
     # or decides nothing here, and judging it too only ever hides more.
     say(held_back(f"  -> answering: {config.LLM_BACKEND}, embeddings: {config.EMBED_BACKEND}, "
-                  f"index: {index} ({config.DB_CHOICE.reason})", (index,),
+                  f"index: {index} ({config.DB_CHOICE.reason})",
                   "  -> <line not shown: it holds a protected value>",
-                  paths_from=("LIBRARY_DB_PATH", "AYL_HOME")))
+                  made_from=("LIBRARY_DB_PATH", "AYL_HOME")))
     return 0
 
 

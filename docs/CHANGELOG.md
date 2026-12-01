@@ -34,15 +34,20 @@
   and so into the `config.env` path a row names as its source, and those lines printed it while the
   key's own row was masked. Every line now goes through one check against the values of the
   variables named as protected (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`): a line that holds one is
-  replaced whole by a line naming only its setting. A line that prints a path made from `AYL_HOME`
-  or `LIBRARY_DB_PATH` (the header, a `config.env` source, the index) is judged by that setting's
-  value as well: the path is printed normalised (`//` and `/./` collapsed, `..` resolved), so it
-  could hold part of a key and not the whole one. `ayl init` and the configuration no longer echo
-  the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or `LLM_REASONING` either: the error names
-  the setting and what it may be. A mistyped or blank `EMBED_BACKEND` now stops every command at
-  its start, with one line and exit status 2: it was read as it stood, and the preflight of
-  `ayl doctor`, `ayl books` and `ayl ask` printed it inside a table name. Pre-existing; found in
-  the review of #206.
+  replaced whole by a line naming only its setting. Every line is judged by the raw value of each
+  setting it was made from as well as by what it prints: an endpoint is printed as its scheme and
+  host, and a path made from `AYL_HOME` or `LIBRARY_DB_PATH` (the header, a `config.env` source,
+  the index) normalised (`//` and `/./` collapsed, `..` resolved), so either could hold part of a
+  key and not the whole one. A value shorter than four characters is found as a token of its own
+  (`model-8zQ`), not only as a whole field; `true`, `false`, `yes`, `no`, `on`, `off`, `0` and `1`
+  are never matched, so `TOKENIZERS_PARALLELISM=false` hides no row. The error a malformed or
+  unreadable `config.env` stops every command with, before any check runs, names the file
+  `$AYL_HOME/config.env` when `AYL_HOME` holds a protected value. `ayl init` and the
+  configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or
+  `LLM_REASONING` either: the error names the setting and what it may be. A mistyped or blank
+  `EMBED_BACKEND` now stops every command at its start, with one line and exit status 2: it was
+  read as it stood, and the preflight of `ayl doctor`, `ayl books` and `ayl ask` printed it inside
+  a table name. Pre-existing; found in the review of #206.
 
 ## 0.5.2 (2026-11-13)
 
