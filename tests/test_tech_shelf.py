@@ -1310,7 +1310,7 @@ def test_cards_dir_takes_a_folder_under_the_home_directory(monkeypatch, tmp_path
     ingest = load_ingest("ingest_demo_corpus_home")
     seen = {}
     monkeypatch.setattr(ingest, "ingest_cards_table",
-                        lambda backend, dirs: seen.setdefault("dirs", dirs))
+                        lambda backend, dirs, index=None: seen.setdefault("dirs", dirs))
     monkeypatch.setattr(ingest, "ingest_lock", lambda *args, **kwargs: contextlib.nullcontext())
     monkeypatch.setattr(sys, "argv", ["ingest_demo_corpus.py", "--stage", "cards",
                                       "--cards-dir", "corpus-tech/cards",

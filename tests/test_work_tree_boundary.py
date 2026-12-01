@@ -1535,6 +1535,54 @@ def test_a_tilde_index_is_judged_in_both_of_its_folders_for_local_cards(
     assert not (repository / "index").exists() and not (repository / "~").exists()
 
 
+@pytest.mark.parametrize("swap", ["the alias is retargeted", "a folder on its path is replaced"])
+def test_the_cards_stage_writes_the_index_it_checked_not_the_one_a_swap_names(
+        tmp_path, monkeypatch, a_shelf_repository, swap):
+    """Found by the merge gate: the cards stage judged LIBRARY_DB_PATH for the
+    licence rule, embedded the cards, then opened the setting's path again,
+    so an alias retargeted into this repository meanwhile received a local
+    card's text. The stage now resolves the index once and locks, judges and
+    writes that folder; a folder on its resolved path replaced meanwhile is
+    refused, since the folder judged is not the one a write would reach."""
+    demo, repository = a_shelf_repository
+    monkeypatch.setenv(OVERRIDE, "1")
+    if swap == "the alias is retargeted":
+        outside = tmp_path / "external-index"
+        outside.mkdir()
+        named = tmp_path / "alias"
+        named.symlink_to(outside)
+    else:
+        outside = tmp_path / "outer" / "index"
+        outside.mkdir(parents=True)
+        named = outside
+    monkeypatch.setattr(demo, "DB_PATH", named)
+    use_choice(monkeypatch, config.DbPathChoice(named, 1, "LIBRARY_DB_PATH is set"))
+    monkeypatch.setattr(demo, "CARDS_DIR", repository / "corpus" / "cards")    # its --help
+    cards = _a_card(tmp_path / "ayl" / "cards" / "tech", "local").parent
+
+    import lancedb
+    from test_ingest_demo_ledger import FakeEmbedder
+
+    def retarget(backend):
+        if swap == "the alias is retargeted":
+            (repository / "index").mkdir()
+            named.unlink()
+            named.symlink_to(repository / "index")
+        else:
+            (tmp_path / "outer").rename(tmp_path / "outer-moved")
+            (tmp_path / "outer").symlink_to(repository)
+        return FakeEmbedder()
+    monkeypatch.setattr(demo, "get_embedder", retarget)
+    if swap == "the alias is retargeted":
+        demo.main(["--stage", "cards", "--backend", "ollama", "--cards-dir", str(cards)])
+        assert "cards_ollama" in lancedb.connect(outside).table_names()
+    else:
+        with pytest.raises(SystemExit, match="was replaced while they were embedded"):
+            demo.main(["--stage", "cards", "--backend", "ollama", "--cards-dir", str(cards)])
+    landed = [path for path in repository.rglob("*") if ".git" not in path.parts]
+    assert landed in ([], [repository / "index"])
+
+
 def test_the_cards_stage_says_the_licence_rule_before_the_shared_refusal(
         tmp_path, monkeypatch, a_shelf_repository):
     """Without the override, the index inside a work tree would first be

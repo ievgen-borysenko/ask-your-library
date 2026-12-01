@@ -882,7 +882,8 @@ def card_files(cards_dirs: list[Path]) -> list[Path]:
     return cards
 
 
-def refuse_local_cards_in_this_repository(cards: list[Path]) -> None:
+def refuse_local_cards_in_this_repository(cards: list[Path], index: Path | None = None,
+                                          spellings: bool = True) -> None:
     """The licence rule of `fetch_tech_shelf.refuse_in_this_repository`, at
     the index: no model-written card of a NoDerivatives work lands inside this
     repository or another work tree of it, and an index row holds the card's
@@ -897,11 +898,16 @@ def refuse_local_cards_in_this_repository(cards: list[Path]) -> None:
     reader's to change. The index is judged as `config.refuse_index_in_work_tree`
     judges it: a leading `~` of LIBRARY_DB_PATH names two folders (the literal
     one and `$HOME`'s, which `lancedb.connect` opens), and either here
-    refuses. The message names the setting, never a path."""
+    refuses. The message names the setting, never a path. `index` is the
+    concrete folder the stage locks and writes (`concrete_index`), judged with
+    the two spellings, or alone (`spellings=False`) once it is pinned: the
+    setting's spelling is then no longer the folder a write reaches."""
     from ask_your_library.home import in_repository
 
     given = Path(DB_PATH)
-    if not any(in_repository(each, REPO) for each in {given, given.expanduser()}):
+    named = {given, given.expanduser()} if spellings else set()
+    named |= {index} if index is not None else set()
+    if not any(in_repository(each, REPO) for each in named):
         return
     local = [path for path in cards if not in_repository(path, REPO)
              or parse_frontmatter(path.read_text(encoding="utf-8"))[0].get("card_kind") == "local"]
@@ -915,8 +921,17 @@ def refuse_local_cards_in_this_repository(cards: list[Path]) -> None:
                  f"its work trees.")
 
 
+def concrete_index() -> Path:
+    """The folder LIBRARY_DB_PATH names, resolved once: `~` expanded as
+    `lancedb.connect` expands it, and every link on the way followed. The
+    cards stage judges, locks and writes this one path, never the setting's
+    spelling again, so an alias retargeted while the cards are embedded is
+    not reopened (`ingest_cards_table`)."""
+    return Path(DB_PATH).expanduser().resolve()
+
+
 def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
-                       only: set[str] | None = None) -> None:
+                       only: set[str] | None = None, index: Path | None = None) -> None:
     """Rebuild this index's cards table from folders of `*.md` cards.
 
     The folders are a parameter because the engineer's shelf (#58) is a second
@@ -925,16 +940,25 @@ def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
     table through this same code, so both shelves' cards are cut, embedded and
     stamped by one implementation rather than two.
 
+    `index` is the concrete folder the caller locked (`concrete_index`, taken
+    here when none is given). The licence rule is judged on it, the cards are
+    embedded, and right before the index is opened the folder must still
+    resolve to itself: a folder on its path swapped for a link in the meantime
+    stops the stage, since the judged folder is no longer the one a write
+    would reach. LanceDB then writes by path, so a swap during the write
+    itself is outside what this check can see.
+
     `only` keeps the cards whose file name is one of those manifest ids — the
     starter subset's — so its cards table holds no card of a book its
     transcripts table does not: a card hit there would name a book no chapter
     read could open."""
+    index = concrete_index() if index is None else index
     if not cards_dirs:
         # The classics' cards, into an index of the reader's own books, would
         # be cards of books that index does not hold. A folder named with
         # --cards-dir is the engineer's shelf's path (cards over books `ayl
         # add` indexed), and is the operator's to name.
-        refuse_foreign_books(lancedb.connect(DB_PATH), "write the demo corpus's cards into")
+        refuse_foreign_books(lancedb.connect(index), "write the demo corpus's cards into")
     cards_dirs = cards_dirs or [CARDS_DIR]
     where = ", ".join(str(folder) for folder in cards_dirs)
     cards = card_files(cards_dirs)
@@ -942,17 +966,25 @@ def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
         cards = [path for path in cards if path.stem in only]
     if not cards:
         sys.exit(f"no cards in {where} — generate them first")
-    refuse_local_cards_in_this_repository(cards)
+    refuse_local_cards_in_this_repository(cards, index)
     embedder = get_embedder(backend)
-    db = lancedb.connect(DB_PATH)
-    name = f"cards_{backend}"
-    recover_staging(db, name)
-    recover_staging(db, META_TABLE)
-
     chunks: list[Chunk] = []
     for path in cards:
         chunks += chunk_card(path)
     vectors = embedder.embed_docs([embedding_text(c) for c in chunks])
+
+    # The embedding is the long part; the folder judged before it is opened
+    # only if it still is that folder, and the licence rule is judged again.
+    if index.resolve() != index:
+        sys.exit("refusing to write the cards: a folder on the path of the index "
+                 "LIBRARY_DB_PATH names was replaced while they were embedded, so the "
+                 "index that was checked is not the one a write would reach. Run the "
+                 "stage again.")
+    refuse_local_cards_in_this_repository(cards, index, spellings=False)
+    db = lancedb.connect(index)
+    name = f"cards_{backend}"
+    recover_staging(db, name)
+    recover_staging(db, META_TABLE)
     table = rebuild_table(db, name, [rows_for(chunks, vectors)])
     build_fts_index(db, name)
     # No `book_id` on the cards table and no ledger row for a card: a card is a
@@ -1307,11 +1339,14 @@ def main(argv: list[str] | None = None) -> None:
                                          known)
         if args.stage in ("all", "cards"):
             print("== ingest cards ==")
-            with ingest_lock(DB_PATH, command=f"ingest_demo_corpus.py --stage {args.stage}"):
+            # One concrete folder for the lock, the licence rule and the write.
+            index = concrete_index()
+            with ingest_lock(index, command=f"ingest_demo_corpus.py --stage {args.stage}"):
                 if args.starter:
-                    ingest_cards_table(args.backend, None, {e["id"] for e in entries})
+                    ingest_cards_table(args.backend, None, {e["id"] for e in entries},
+                                       index=index)
                 else:
-                    ingest_cards_table(args.backend, args.cards_dir)
+                    ingest_cards_table(args.backend, args.cards_dir, index=index)
         if args.stage == "checksums":
             print("== pin source checksums into the manifest ==")
             write_checksums()
