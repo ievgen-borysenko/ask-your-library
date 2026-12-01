@@ -44,7 +44,7 @@ import secrets
 import sys
 from pathlib import Path
 
-from ask_your_library import config
+from ask_your_library import config, protected
 
 # The one override, for every sink (ADR-032). Exactly `1`, the raw value as
 # the process sees it, nothing stripped; anything else — ` 1`, `1 `, blank,
@@ -202,6 +202,32 @@ OVERRIDES = {
 }
 
 
+# What a line says in place of a path it may not print (`screened`).
+HIDDEN = "its path is not shown: it holds the value of a protected setting"
+
+
+def screened(line: str, instead: str, *paths, kind: str | None = None) -> str:
+    """`line`, unless one of the `paths` it prints, or the raw value of a
+    setting such a path is made from, holds the value of a protected variable
+    (`protected.holds_protected`: one whose name carries KEY, TOKEN, SECRET or
+    PASS, found anywhere, at any length); then `instead`, a fixed line that
+    names the kind of file and its setting and prints no path.
+
+    The one screen every refusal and override notice of a write sink goes
+    through (ADR-032), because a `.env` may interpolate a key into AYL_HOME or
+    into the kind's own variable, and the refusal is printed before anything
+    else could check it. The settings judged raw are the kind's own variable
+    (`OVERRIDES`) and AYL_HOME: the printed path is normalised (`//` and `/./`
+    collapsed, a link resolved), and the raw value still holds the whole
+    protected value where the path may hold only part of it. Compare-only:
+    nothing is returned but one of the caller's two lines. The accepted cost
+    is `init_cmd.held_back`'s: a protected value of one to three characters
+    hides many lines by chance, and never prints a value."""
+    variable = OVERRIDES.get(kind, OVERRIDES[None])[1]
+    raw = tuple(os.environ.get(name) or "" for name in (variable, "AYL_HOME") if name)
+    return instead if protected.holds_protected((*map(str, paths), *raw)) else line
+
+
 def private_dir(*parts: str) -> Path:
     """A folder under `AYL_HOME`, refused if it lies inside a git work tree.
 
@@ -243,10 +269,12 @@ def refusal(path: Path, tree: Path, kind: str | None = None) -> str:
     else:
         escape = ("Set AYL_HOME to a folder outside any repository (the default is "
                   "~/AskYourLibrary)")
-    return (f"{where}: {what} would land in a checkout, where one `git add` commits it, and "
+    tail = (f"{what} would land in a checkout, where one `git add` commits it, and "
             f"nothing that may never be shared — your books' text, or anything built from it "
             f"— is written there. {escape}. Or set {ALLOW_WORK_TREE}=1 to keep it in a work "
             f"tree on purpose.")
+    return screened(f"{where}: {tail}", f"A path inside a git work tree ({HIDDEN}): {tail}",
+                    given, real, tree, home, kind=kind)
 
 
 # The kinds the override has already been announced for in this process.
@@ -261,8 +289,11 @@ def _announce(path: Path, tree: Path, kind: str | None) -> None:
         return
     _announced.add(kind)
     what = OVERRIDES.get(kind, OVERRIDES[None])[0]
-    print(f"note: {ALLOW_WORK_TREE}=1, so {what} at {path} is used inside the git work tree "
-          f"{tree}: nothing but you stops a `git add` from committing it.", file=sys.stderr)
+    tail = "nothing but you stops a `git add` from committing it."
+    print(screened(f"note: {ALLOW_WORK_TREE}=1, so {what} at {path} is used inside the git work "
+                   f"tree {tree}: {tail}",
+                   f"note: {ALLOW_WORK_TREE}=1, so {what} is used inside a git work tree "
+                   f"({HIDDEN}): {tail}", path, tree, kind=kind), file=sys.stderr)
 
 
 def refuse_in_work_tree(folder: Path, kind: str | None = None) -> Path:
@@ -403,8 +434,9 @@ def append_scratchpad(path: str | Path, text: str) -> None:
     try:
         opened = os.fstat(handle)
         if known is not None and (opened.st_dev, opened.st_ino) != known[:2]:
-            raise OSError(f"{path} is no longer the scratchpad this question created; "
-                          f"nothing was written")
+            tail = "is no longer the scratchpad this question created; nothing was written"
+            raise OSError(screened(f"{path} {tail}", f"A scratchpad ({HIDDEN}) {tail}", path,
+                                   kind="scratch"))
         if judged:
             refuse_in_work_tree(_held_path(handle) or path, "scratch")
         with os.fdopen(handle, "a", encoding="utf-8", errors="replace") as out:
@@ -426,8 +458,11 @@ def private_file(path: Path, kind: str | None = None) -> Path:
     `refuse_in_work_tree`, override and all."""
     path = Path(path)
     if path.is_symlink():
-        raise RuntimeError(f"{path} is a symlink: a file that may never be shared is not "
-                           f"written through a link, which could point into a checkout")
+        tail = ("is a symlink: a file that may never be shared is not written through a link, "
+                "which could point into a checkout")
+        raise RuntimeError(screened(f"{path} {tail}", f"A file of "
+                                    f"{OVERRIDES.get(kind, OVERRIDES[None])[0]} ({HIDDEN}) {tail}",
+                                    path, kind=kind))
     return refuse_in_work_tree(path, kind)
 
 
@@ -493,8 +528,11 @@ def write_private(path: Path, text: str, kind: str | None = None,
     def forbidden(directory: int | None) -> bool:
         return forbid_under is not None and _lands_under(forbid_under, folder, directory)
 
-    refusal_text = (f"{path} would land inside {forbid_under}, where it is never written, "
-                    f"whatever {ALLOW_WORK_TREE} says. Nothing was written.")
+    what = OVERRIDES.get(kind, OVERRIDES[None])[0]
+    tail = f"where it is never written, whatever {ALLOW_WORK_TREE} says. Nothing was written."
+    refusal_text = screened(f"{path} would land inside {forbid_under}, {tail}",
+                            f"A file of {what} would land inside a folder it may never be "
+                            f"written in ({HIDDEN}), {tail}", path, forbid_under, kind=kind)
     if forbidden(None):
         raise RuntimeError(refusal_text)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -527,9 +565,12 @@ def write_private(path: Path, text: str, kind: str | None = None,
         # moved is refused whatever the override says, a work tree only without it.
         if moved or (git_work_tree_of(folder) is not None and not work_tree_allowed()):
             os.unlink(temporary, dir_fd=directory)
-            raise RuntimeError(f"{path.parent} changed while {path.name} was being written: "
-                               f"it no longer resolves to the folder that was checked, or that "
-                               f"folder is now inside a git work tree. Nothing was written.")
+            tail = ("it no longer resolves to the folder that was checked, or that folder is "
+                    "now inside a git work tree. Nothing was written.")
+            raise RuntimeError(screened(
+                f"{path.parent} changed while {path.name} was being written: {tail}",
+                f"The folder of a file of {what} changed while it was being written ({HIDDEN}): "
+                f"{tail}", path, kind=kind))
         if forbidden(directory):
             os.unlink(temporary, dir_fd=directory)
             raise RuntimeError(refusal_text)

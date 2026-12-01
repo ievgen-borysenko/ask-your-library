@@ -38,7 +38,9 @@ credential (`KEY`, `TOKEN`, `SECRET` or `PASS` in its name, in any case: `PASSWO
 `ayl init` replaces any line that holds its value — anywhere in what the line prints or in the raw
 value of a setting it was made from, whatever the value's length — by one naming only the setting.
 The same rule names a configuration file that cannot be read by its role (`$AYL_HOME/config.env`,
-`the project's .env`) when its path holds such a value. The cost is accepted: a one- to
+`the project's .env`) when its path holds such a value, and a refusal of a path inside a git work
+tree, or the line `AYL_ALLOW_WORK_TREE=1` prints, by the kind of file and its setting alone when the
+path, `AYL_HOME` or that setting holds one. The cost is accepted: a one- to
 three-character credential turns up in many lines by chance — a letter of a folder's name, a digit
 of a port — and hides every one of them, which hides rows and never prints a value. A value of
 whitespace alone holds nothing printable and hides nothing. Only a variable's name exempts it:

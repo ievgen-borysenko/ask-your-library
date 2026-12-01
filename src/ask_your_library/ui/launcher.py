@@ -169,8 +169,11 @@ def legacy_chat_db_move(old: Path) -> str:
     the folder it moves into is shell-quoted, like the index's
     (`config.legacy_db_move`)."""
     new = app_root() / ".chainlit"
-    return (f"with the web chat stopped, move chat.db (and a chat.db-wal / chat.db-shm beside "
-            f"it) from {shlex.quote(str(old.parent))} into {shlex.quote(str(new))}")
+    move = "with the web chat stopped, move chat.db (and a chat.db-wal / chat.db-shm beside it)"
+    return home.screened(
+        f"{move} from {shlex.quote(str(old.parent))} into {shlex.quote(str(new))}",
+        f"{move} from the checkout's .chainlit folder into the one AYL_CHAINLIT_DIR names, "
+        f"$AYL_HOME/ui/.chainlit by default ({home.HIDDEN})", old, new, kind="chat")
 
 
 def legacy_chat_db_notice(old: Path) -> str:
@@ -186,11 +189,16 @@ def legacy_chat_db_notice(old: Path) -> str:
     keep = f"AYL_CHAINLIT_DIR={shlex.quote(str(old.parent.absolute()))}"
     if home.git_work_tree_of(old) is not None:
         keep += f" {home.ALLOW_WORK_TREE}=1"
-    return (f"note: the web chat's history is read from {old}, the old default. The default "
-            f"is now {new}; the old place is read until {config.LEGACY_DB_SUNSET}, when it "
-            f"becomes an error. Nothing is moved for you: with the web chat stopped, move "
-            f"chat.db (and a chat.db-wal / chat.db-shm beside it) into "
-            f"{shlex.quote(str(new))}, or set {keep} to keep it where it is.")
+    until = (f"the old place is read until {config.LEGACY_DB_SUNSET}, when it becomes an "
+             f"error. Nothing is moved for you: with the web chat stopped, move chat.db (and a "
+             f"chat.db-wal / chat.db-shm beside it)")
+    return home.screened(
+        f"note: the web chat's history is read from {old}, the old default. The default is now "
+        f"{new}; {until} into {shlex.quote(str(new))}, or set {keep} to keep it where it is.",
+        f"note: the web chat's history is read from the checkout's .chainlit/chat.db, the old "
+        f"default ({home.HIDDEN}). The default is now the folder AYL_CHAINLIT_DIR names, "
+        f"$AYL_HOME/ui/.chainlit by default; {until} into it, or set AYL_CHAINLIT_DIR to the "
+        f"old folder to keep it where it is.", old, old.parent.absolute(), new, kind="chat")
 
 
 def chainlit_dir() -> Path:

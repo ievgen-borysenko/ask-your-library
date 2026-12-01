@@ -1404,12 +1404,13 @@ def refuse_in_this_repository(path: Path, work: dict | None = None) -> None:
     inside this repository is told the licence rule, not to set an override
     that would not help, and it stands whatever the override says. The
     writer judges the same rule again (`write_private`'s `forbid_under`)."""
-    from ask_your_library.home import in_repository
+    from ask_your_library.home import HIDDEN, in_repository, screened
 
     if in_repository(path, REPO):
         raise RuntimeError(
             f"{work['id'] + ': ' if work else ''}a local card may not be written inside this "
-            f"repository or another work tree of it ({path}): "
+            f"repository or another work tree of it "
+            f"{screened(f'({path})', f'({HIDDEN})', path, kind='cards')}: "
             f"no model-written card of a NoDerivatives work is ever written here, whatever "
             f"its `cards:` says — the licence boundary is the repository. "
             f"AYL_ALLOW_WORK_TREE=1 does not apply: it is consent about your own text, not "

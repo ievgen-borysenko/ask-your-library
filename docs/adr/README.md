@@ -1899,7 +1899,10 @@ so nothing a reader did not mean as consent reads as one. `ayl init --print-env-
 its state (`1 (set)`, `ignored: not 1`), never its value, which a `.env` may interpolate from
 anything, a key included. With it a write goes through, and one line on stderr per process and kind
 names the path, the work tree and the variable; `--help` and `--version` say nothing, since nothing
-is checked at import. One switch, because the consent is one thing — "my books' text may sit where
+is checked at import. That line, every refusal, and every other line this boundary prints about a
+path go through one screen (`home.screened`): when the path, or the raw `AYL_HOME` or kind's
+variable it was made from, holds a protected value (`protected.holds_protected`), a fixed line
+names the kind of file and its setting instead. One switch, because the consent is one thing — "my books' text may sit where
 `git add` reaches it" — and a switch per sink would be seven decisions with the same answer and
 seven chances to forget one; the smaller, per-sink change already exists and is better: the variable
 that moves that one kind of file out of the tree, which every refusal names first.

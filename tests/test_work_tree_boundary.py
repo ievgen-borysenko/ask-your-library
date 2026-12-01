@@ -1605,6 +1605,150 @@ def test_a_git_file_is_parsed_the_way_git_parses_it(tmp_path, held, parsed):
     assert home.git_common_dir(tree) == (common.resolve() if parsed else None)
 
 
+# --- no refusal or notice prints a protected value ------------------------------
+
+@pytest.fixture
+def canary(monkeypatch):
+    """A protected value, made at run time, held by a variable whose name
+    carries TOKEN: what a `.env` interpolating `${...}` into AYL_HOME or a path
+    variable would put into the paths these lines print. Compared, never
+    printed: each test only asserts it is absent."""
+    import secrets
+
+    value = "cnry" + secrets.token_hex(6)
+    monkeypatch.setenv("AYL_TEST_CANARY_TOKEN", value)
+    return value
+
+
+@pytest.mark.parametrize("kind", [*home.OVERRIDES])
+def test_a_refusal_and_its_override_line_never_print_a_protected_value(
+        tmp_path, monkeypatch, capsys, canary, kind):
+    """Found by the first-pass review: the refusal and the override's line
+    printed the configured path as it was, before anything else could judge
+    it. Both now go through `home.screened`, and print a fixed line naming the
+    kind of file and its setting when the path holds a protected value."""
+    folder = work_tree(tmp_path / f"notes-{canary}") / "x"
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        home.refuse_in_work_tree(folder, kind)
+    message = str(refused.value)
+    assert canary not in message
+    assert home.HIDDEN in message and f"Or set {OVERRIDE}=1" in message
+    variable = home.OVERRIDES[kind][1]
+    assert variable is None or f"Set {variable}" in message
+    monkeypatch.setenv(OVERRIDE, "1")
+    home.refuse_in_work_tree(folder, kind)
+    err = capsys.readouterr().err
+    assert canary not in err
+    assert err.count(NOTE) == 1 and home.HIDDEN in err
+
+
+def test_a_protected_value_in_the_raw_setting_hides_the_path_made_from_it(
+        tmp_path, monkeypatch, canary):
+    """The printed path is normalised; the raw setting is not. `..` drops the
+    folder that held the value from the path, so the raw AYL_HOME is judged as
+    well, as `init_cmd.held_back` judges a line by what it was made from."""
+    tree = work_tree(tmp_path / "notes")
+    raw = f"{tree}/{canary}/../ayl"
+    monkeypatch.setenv("AYL_HOME", raw)
+    resolved = Path(raw).resolve() / "scratch"
+    assert canary not in str(resolved)
+    with pytest.raises(home.WorkTreeRefusal) as refused:
+        home.refuse_in_work_tree(resolved, "scratch")
+    assert home.HIDDEN in str(refused.value) and "ASK_SCRATCH_DIR" in str(refused.value)
+
+
+def test_the_file_level_refusals_never_print_a_protected_value(tmp_path, monkeypatch, canary):
+    """`private_file`'s link refusal, `write_private`'s two refusals (the
+    forbidden root, and the folder that changed before the rename), and a
+    scratchpad replaced between two writes: each names its file through the
+    same screen."""
+    folder = tmp_path / f"ayl-{canary}"
+    folder.mkdir()
+    (folder / "linked.md").symlink_to(tmp_path / "elsewhere.md")
+    with pytest.raises(RuntimeError, match="is a symlink") as refused:
+        home.private_file(folder / "linked.md", "cards")
+    assert canary not in str(refused.value)
+
+    repo = work_tree(tmp_path / f"repo-{canary}")
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(RuntimeError, match="where it is never written") as refused:
+        home.write_private(repo / "card.md", "text", "cards", forbid_under=repo)
+    assert canary not in str(refused.value)
+    monkeypatch.setenv(OVERRIDE, "")
+
+    def becomes_a_work_tree(path):
+        (path.parent / ".git").mkdir(exist_ok=True)
+    monkeypatch.setattr(home, "_before_replace", becomes_a_work_tree)
+    with pytest.raises(RuntimeError, match="changed while") as refused:
+        home.write_private(folder / "card.md", "text\n")
+    assert canary not in str(refused.value)
+    monkeypatch.setattr(home, "_before_replace", None)
+
+    pads = tmp_path / f"pads-{canary}"
+    pads.mkdir()
+    pad = home.create_scratchpad(pads, "question.md")
+    pad.unlink()
+    pad.write_text("another file\n", encoding="utf-8")
+    with pytest.raises(OSError, match="is no longer the scratchpad") as refused:
+        home.append_scratchpad(pad, "passage\n")
+    assert canary not in str(refused.value)
+
+
+def test_a_restore_onto_a_dangling_link_never_prints_a_protected_value(
+        built, tmp_path, monkeypatch, canary):  # noqa: F811
+    taken = backup(tmp_path / "db", tmp_path / "backups")
+    repo = work_tree(tmp_path / "notes")
+    (repo / "idx").symlink_to(tmp_path / f"unmounted-{canary}" / "index",
+                              target_is_directory=True)
+    monkeypatch.setenv(OVERRIDE, "1")
+    with pytest.raises(BackupError, match="which does not exist") as refused:
+        restore(taken, repo / "idx")
+    assert canary not in str(refused.value)
+
+
+def test_the_old_default_s_move_and_notice_never_print_a_protected_value(tmp_path, canary):
+    """The moves a clause-2 refusal and the old-default notices carry: the
+    index's (`config.legacy_db_move`, `legacy_db_notice`) and the web chat's
+    (`launcher.legacy_chat_db_move`, `legacy_chat_db_notice`), with the value
+    in AYL_HOME's folder or in the old place's."""
+    plain = config.DbPathChoice(tmp_path / "data" / "lancedb", 2, "the old default")
+    held = config.DbPathChoice(tmp_path / f"old-{canary}" / "data" / "lancedb", 2, "the old")
+    lines = [config.legacy_db_move(plain, tmp_path / f"ayl-{canary}"),
+             config.legacy_db_notice(plain, tmp_path / f"ayl-{canary}"),
+             config.legacy_db_notice(held, tmp_path / "ayl"),
+             launcher.legacy_chat_db_move(tmp_path / f"checkout-{canary}" / ".chainlit" /
+                                          "chat.db"),
+             launcher.legacy_chat_db_notice(tmp_path / f"checkout-{canary}" / ".chainlit" /
+                                            "chat.db")]
+    for line in lines:
+        assert canary not in line and home.HIDDEN in line
+
+
+def test_the_scripts_refusals_never_print_a_protected_value(tmp_path, monkeypatch, canary):
+    """The shelf's licence refusal, and the demo build's three refusals of a
+    cache inside a work tree: a file about to be written, a file about to be
+    published, and the --cache-dir folder itself."""
+    shelf = _load_shelf()
+    monkeypatch.setattr(shelf, "REPO", work_tree(tmp_path / f"shelf-{canary}"))
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository") as refused:
+        shelf.refuse_in_this_repository(shelf.REPO / "cards" / "demo-work.md")
+    assert canary not in str(refused.value)
+
+    from test_ingest_demo_ledger import demo
+    cache = work_tree(tmp_path / f"cache-{canary}")
+    for name in ("RAW_DIR", "PREPARED_DIR", "WRITE_TOC", "VERIFY_CHECKSUMS", "CACHE_NAMED"):
+        monkeypatch.setattr(demo, name, getattr(demo, name))
+    monkeypatch.setattr(demo, "CACHE_NAMED", True)
+    for refused_by in (lambda: demo.cache_output(cache / "raw" / "book.txt"),
+                       lambda: demo.publish_in_cache(cache / "raw" / "book.txt", "text"),
+                       lambda: demo.main(["--stage", "prepare-text", "--cache-dir", str(cache)])):
+        with pytest.raises(SystemExit) as refused:
+            refused_by()
+        assert canary not in str(refused.value.code)
+        assert home.HIDDEN in str(refused.value.code)
+    assert list(cache.iterdir()) == [cache / ".git"]
+
+
 def _load_shelf():
     """The script, loaded the way tests/test_tech_shelf.py loads it."""
     import importlib.util

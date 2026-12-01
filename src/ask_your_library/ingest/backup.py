@@ -54,7 +54,7 @@ import lancedb
 
 from ..chat_db import SCHEMA_VERSION as CHAT_SCHEMA_VERSION
 from ..config import refuse_index_in_work_tree
-from ..home import WorkTreeRefusal, refuse_in_work_tree
+from ..home import HIDDEN, WorkTreeRefusal, refuse_in_work_tree, screened
 from ..index_meta import (CARD_CHUNKER_VERSION, CHUNKER_VERSION, META_TABLE,
                           SCHEMA_VERSION)
 from ..paths import redact_paths
@@ -485,10 +485,13 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
     if not existing and db_path.is_symlink():
         # A rename onto a link is not a restore into the folder it names, and
         # fails half way, with the copy already made: refused before any of it.
-        raise BackupError(
-            f"refusing to restore to {db_path}: it is a link to {os.readlink(db_path)}, which "
-            f"does not exist (an unmounted disk, or a folder moved away). Make that folder "
-            f"reachable, or point --db at a real folder. Nothing was touched.")
+        tail = ("which does not exist (an unmounted disk, or a folder moved away). Make that "
+                "folder reachable, or point --db at a real folder. Nothing was touched.")
+        target = os.readlink(db_path)
+        raise BackupError(screened(
+            f"refusing to restore to {db_path}: it is a link to {target}, {tail}",
+            f"refusing to restore to the index ({HIDDEN}): it is a link to a folder {tail}",
+            db_path, target, kind="index"))
     if existing and not force:
         raise BackupError(
             f"refusing to restore over {db_path}: an index is already there "

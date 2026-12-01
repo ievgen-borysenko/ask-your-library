@@ -68,7 +68,8 @@ import yaml
 
 from ask_your_library.bookkey import author_of, book_key, chunk_id, title_of
 from ask_your_library.config import DB_PATH, EMBED_BACKEND, confirm_db_path
-from ask_your_library.home import _held_path, refuse_in_work_tree, write_private
+from ask_your_library.home import (HIDDEN, _held_path, refuse_in_work_tree, screened,
+                                   write_private)
 from ask_your_library.embeddings import get_embedder
 from ask_your_library.index_meta import (CARDS_PREFIX, META_TABLE, check_index, chunk_lengths,
                                          expected_chunker, length_mismatch, read_index_meta,
@@ -142,9 +143,16 @@ def cache_output(path: Path) -> Path:
         try:
             refuse_in_work_tree(path, "demo-cache")
         except RuntimeError as error:
-            raise SystemExit(f"{path}: a file of the demo cache is not written into a "
-                             f"checkout. {error}") from None
+            raise SystemExit(not_in_a_checkout(path, error)) from None
     return path
+
+
+def not_in_a_checkout(path: Path, error: Exception) -> str:
+    """A refused file of the cache, named through `home.screened` like the
+    refusal it carries: no path that holds a protected value is printed."""
+    tail = f"a file of the demo cache is not written into a checkout. {error}"
+    return screened(f"{path}: {tail}", f"A file of the cache ({HIDDEN}): {tail}", path,
+                    kind="demo-cache")
 
 
 def move_in_cache(source: Path, target: Path) -> None:
@@ -573,8 +581,7 @@ def publish_in_cache(path: Path, text: str) -> None:
         try:
             write_private(path, text, "demo-cache")
         except RuntimeError as error:
-            raise SystemExit(f"{path}: a file of the demo cache is not written into a "
-                             f"checkout. {error}") from None
+            raise SystemExit(not_in_a_checkout(path, error)) from None
         return
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     temporary.write_text(text, encoding="utf-8")
@@ -1260,8 +1267,10 @@ def main(argv: list[str] | None = None) -> None:
             for folder in (args.cache_dir, RAW_DIR, PREPARED_DIR):
                 refuse_in_work_tree(folder, "demo-cache")
         except RuntimeError as error:
-            raise SystemExit(f"--cache-dir {args.cache_dir}: name a folder outside any "
-                             f"repository. {error}") from None
+            tail = f"name a folder outside any repository. {error}"
+            raise SystemExit(screened(f"--cache-dir {args.cache_dir}: {tail}",
+                                      f"--cache-dir ({HIDDEN}): {tail}", args.cache_dir,
+                                      kind="demo-cache")) from None
 
     manifest = load_manifest()
     entries = starter_entries(manifest) if args.starter else all_entries(manifest)

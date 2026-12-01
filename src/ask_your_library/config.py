@@ -280,7 +280,7 @@ def legacy_db_move(choice: DbPathChoice, home: Path | None = None) -> str:
     Every path that lands in a command or an assignment is shell-quoted: the
     reader copies these lines into a terminal, and an `AYL_HOME` with a space
     in it would split the argument, one with a `$` or a backtick would run."""
-    from .home import ALLOW_WORK_TREE, git_work_tree_of      # home imports this module
+    from .home import ALLOW_WORK_TREE, HIDDEN, git_work_tree_of, screened  # home imports this
     from .ingest.backup import default_chat_db               # imports this module too
     base = Path(AYL_HOME if home is None else home).expanduser().resolve()
     index, chat = shlex.quote(str(base / "index")), shlex.quote(str(base / "ui" / ".chainlit" /
@@ -289,11 +289,15 @@ def legacy_db_move(choice: DbPathChoice, home: Path | None = None) -> str:
     reads_a_work_tree = (git_work_tree_of(choice.path) is not None
                          or (chat_source.is_file() and git_work_tree_of(chat_source) is not None))
     allow = f"{ALLOW_WORK_TREE}=1 " if reads_a_work_tree else ""
-    return (f"To move it: `{allow}{command('ayl backup <dir>')}`, then "
-            f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
-            f"--chat-db {chat}`, then move "
-            f"{LEGACY_DB_PATH} out of this directory, and the checkout's .chainlit/chat.db "
-            f"(with its -wal/-shm) if there is one")
+    then = (f"then move {LEGACY_DB_PATH} out of this directory, and the checkout's "
+            f".chainlit/chat.db (with its -wal/-shm) if there is one")
+    restore = command('ayl restore <dir>/<timestamp>')
+    return screened(
+        f"To move it: `{allow}{command('ayl backup <dir>')}`, then "
+        f"`{restore} --db {index} --chat-db {chat}`, {then}",
+        f"To move it: `{allow}{command('ayl backup <dir>')}`, then `{restore}` with --db "
+        f"naming $AYL_HOME/index and --chat-db $AYL_HOME/ui/.chainlit/chat.db ({HIDDEN}), "
+        f"{then}", base, kind="index")
 
 
 def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
@@ -304,15 +308,21 @@ def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
     with `LIBRARY_DB_PATH` (absolute, shell-quoted), so it outlives clause 2,
     which this same line says is going away; inside a work tree the override
     goes with it, since a `LIBRARY_DB_PATH` there is refused too."""
-    from .home import ALLOW_WORK_TREE, git_work_tree_of      # home imports this module
+    from .home import ALLOW_WORK_TREE, HIDDEN, git_work_tree_of, screened  # home imports this
     base = Path(AYL_HOME if home is None else home).expanduser().resolve()
     keep = f"LIBRARY_DB_PATH={shlex.quote(str(Path(choice.path).absolute()))}"
     if git_work_tree_of(choice.path) is not None:
         keep += f" {ALLOW_WORK_TREE}=1"
-    return (f"note: reading the index at {choice.path}, the old default. The default is now "
-            f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
-            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. "
-            f"{legacy_db_move(choice, home)}; or set {keep} to keep the index where it is.")
+    until = (f"the old place is read until {LEGACY_DB_SUNSET}, when it becomes an error. "
+             f"Nothing is moved for you. {legacy_db_move(choice, home)}")
+    return screened(
+        f"note: reading the index at {choice.path}, the old default. The default is now "
+        f"{base / 'index'} ($AYL_HOME/index); {until}; or set {keep} to keep the index where "
+        f"it is.",
+        f"note: reading the index at the old default, {LEGACY_DB_PATH} in the working directory "
+        f"({HIDDEN}). The default is now $AYL_HOME/index; {until}; or set LIBRARY_DB_PATH to "
+        f"its absolute path to keep the index where it is.",
+        choice.path, Path(choice.path).absolute(), base, kind="index")
 
 
 DB_CHOICE = resolve_db_path()
