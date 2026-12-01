@@ -63,8 +63,7 @@ research control the planner did not route itself, where a planner or catalogue 
 **Where a run's output may go.** The reports and scratchpads land in `EVAL_RESULTS_DIR`
 (`eval/results/`, in the checkout) only on a run over the demo corpus alone: a golden set the
 checkout ships for it (`eval/golden/en-demo*.yaml`) over an index that holds no book outside
-`corpus/manifest.yaml`, each with the ledger row the demo build records for it —
-`LIBRARY_DB_PATH=~/AskYourLibrary/demo/index`, since without it the
+`corpus/manifest.yaml` — `LIBRARY_DB_PATH=~/AskYourLibrary/demo/index`, since without it the
 harness reads your own index. Any other run, your own golden set or your own books, stops before
 anything is billed when its results folder (or, with `--record-plans`, its recordings folder) is
 inside a git work tree: set `EVAL_RESULTS_DIR` outside any repository, or `AYL_ALLOW_WORK_TREE=1`

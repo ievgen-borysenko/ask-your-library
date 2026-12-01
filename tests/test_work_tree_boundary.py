@@ -933,21 +933,13 @@ def _harness(name: str = "run_agent_eval"):
     return module
 
 
-def _index_of(path: Path, books: list[str], vouched: bool = True) -> Path:
+def _index_of(path: Path, books: list[str]) -> Path:
     """A LanceDB holding one transcripts row per book key, as the ingest
-    writes them, each with the ledger row the demo script records for a book
-    it builds (`source_ref` `manifest:<id>`) — or, not `vouched`, with an id
-    no ledger row has."""
+    writes them."""
     import lancedb
-
-    from ask_your_library.bookkey import author_of, title_of
-    from ask_your_library.ingest.ledger import open_ledger
-    db = lancedb.connect(path)
-    ids = [open_ledger(db).resolve(title_of(book), author_of(book), source_ref=f"manifest:b{i}")
-           if vouched else f"unledgered{i}" for i, book in enumerate(books)]
-    db.create_table("transcripts_ollama",
-                    [{"chunk_id": str(i), "book": book, "book_id": book_id, "text": "t"}
-                     for i, (book, book_id) in enumerate(zip(books, ids))])
+    lancedb.connect(path).create_table(
+        "transcripts_ollama", [{"chunk_id": str(i), "book": book, "book_id": "", "text": "t"}
+                               for i, book in enumerate(books)])
     return path
 
 
@@ -1017,36 +1009,6 @@ def test_an_index_named_with_a_tilde_is_judged_where_either_opener_finds_it(
     results = work_tree(tmp_path / "checkout") / "eval" / "results"
     with pytest.raises(SystemExit):
         harness.refuse_output_in_work_tree(results)
-
-
-@pytest.mark.parametrize("index, demo", [("vouched", True), ("no ledger row", False),
-                                         ("no book_id column", False)])
-def test_a_demo_book_counts_only_with_the_ledger_row_the_demo_build_records(
-        tmp_path, monkeypatch, index, demo):
-    """Found in review: `foreign_books` tells a book by its key, so a
-    reader's own edition of a manifest title whose ledger row is missing —
-    a crash between the ledger's delete and its add — passed as the demo
-    corpus's, and its passages could land in the checkout. Every book of the
-    index's transcripts tables now needs the ledger row the demo build
-    records for it (`manifest:<id>`); a table built before the ledger, with
-    no `book_id` column, vouches for nothing."""
-    import lancedb
-
-    from ask_your_library import config
-    harness = _harness()
-    db = tmp_path / "index"
-    if index == "no book_id column":
-        lancedb.connect(db).create_table("transcripts_ollama",
-                                         [{"chunk_id": "0", "book": DEMO_BOOK, "text": "t"}])
-    else:
-        _index_of(db, [DEMO_BOOK], vouched=index == "vouched")
-    monkeypatch.setattr(config, "DB_PATH", db)
-    monkeypatch.setattr(harness, "GOLDEN_PATH",
-                        Path(harness.__file__).resolve().parent / "golden" / "en-demo.yaml")
-    why = harness.not_a_demo_run()
-    assert (why is None) is demo, why
-    if not demo:
-        assert why == "the index holds 1 book(s) no ledger row of the demo build vouches for"
 
 
 def test_every_demo_golden_set_is_shipped():

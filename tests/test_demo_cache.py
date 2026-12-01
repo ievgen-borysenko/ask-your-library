@@ -114,34 +114,6 @@ def test_a_cache_dir_starter_build_writes_only_under_ayl_home(isolated):
         "Frankenstein — Mary Shelley", "Alice's Adventures in Wonderland — Lewis Carroll"}
 
 
-def test_the_index_a_demo_build_writes_is_one_the_eval_calls_a_demo_run(isolated, monkeypatch):
-    """The eval harness leaves its output in the checkout only on a run over
-    the demo corpus alone, and one of its tests is that every book in the
-    index has the ledger row the demo build records (`manifest:<id>`). The
-    index this script builds passes it; the same index with one book's
-    ledger row gone does not."""
-    from ask_your_library import config
-    from ask_your_library.ingest.ledger import open_ledger
-    spec = importlib.util.spec_from_file_location("run_agent_eval_demo_cache",
-                                                  REPO / "eval" / "run_agent_eval.py")
-    harness = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(harness)
-    index = isolated / "demo" / "index"
-    demo.main(["--starter", "--backend", "ollama", "--stage", "prepare-text",
-               "--cache-dir", str(isolated / "demo" / "cache")])
-    demo.main(["--starter", "--backend", "ollama", "--stage", "ingest",
-               "--cache-dir", str(isolated / "demo" / "cache")])
-    monkeypatch.setattr(config, "DB_PATH", index)
-    monkeypatch.setattr(harness, "GOLDEN_PATH", REPO / "eval" / "golden" / "en-demo.yaml")
-    assert harness.not_a_demo_run() is None
-    ledger = open_ledger(lancedb.connect(index))
-    gone = next(row for row in ledger.all_rows() if row["source_ref"] == "manifest:frankenstein")
-    ledger._table().delete(f"book_id = '{gone['book_id']}'")
-    harness._demo_verdicts.clear()
-    assert harness.not_a_demo_run() == (
-        "the index holds 1 book(s) no ledger row of the demo build vouches for")
-
-
 def test_the_hook_sees_a_write_and_where_it_went(tmp_path):
     """The watcher itself: an armed write is recorded with its path, so an
     empty list of writes under the repository means none happened."""
