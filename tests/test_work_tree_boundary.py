@@ -917,6 +917,53 @@ def test_the_eval_harness_s_scratchpads_stay_unjudged_until_its_own_issue(
     assert not (repo / "pads").exists()
 
 
+@pytest.mark.parametrize("name", ["hop/../../repo/pad.md", "../repo/pad.md", "..", ".", "",
+                                  "a\0b.md", "sub/pad.md"])
+def test_a_scratchpad_name_that_is_not_one_file_name_is_refused_before_anything_is_opened(
+        tmp_path, name):
+    """Found by the merge gate: a scratchpad is opened by name through a
+    descriptor of its checked folder, and O_NOFOLLOW guards only the last
+    component, so a name built from a golden id like `hop/../../repo/pad`
+    walked out of the folder and truncated a tracked file beside it. A name
+    must be one file name: anything else is a ValueError before a folder is
+    created or a file opened, through the runner as well."""
+    from ask_your_library import runner
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pad.md").write_text("as committed\n", encoding="utf-8")
+    out = tmp_path / "out"
+    (out / "hop").mkdir(parents=True)
+    for judged in (True, False):
+        with pytest.raises(ValueError, match="one file name"):
+            home.create_scratchpad(out, name, truncate=True, judged=judged)
+    if name:        # the runner generates a name when given none
+        with pytest.raises(ValueError, match="one file name"):
+            runner.run_question(ScratchGraph(), "q", [], out, lambda n, u: None,
+                                lambda question: "", scratchpad_name=name,
+                                scratch_is_a_sink=False)
+    assert (repo / "pad.md").read_text(encoding="utf-8") == "as committed\n"
+    assert sorted(p.name for p in out.iterdir()) == ["hop"]
+    fresh = tmp_path / "never-made"
+    with pytest.raises(ValueError):
+        home.create_scratchpad(fresh, name)
+    assert not fresh.exists()
+    with pytest.raises(ValueError):
+        home.append_scratchpad(out / "hop" / "..", "text")
+
+
+def test_every_shipped_golden_id_makes_a_scratchpad_name():
+    """The eval harness names a scratchpad `scratch-<golden id>[-aN].md`:
+    every id the checkout ships is one file name under the rule above."""
+    import yaml
+    ids = [item["id"] for golden in sorted((Path(__file__).resolve().parents[1] / "eval"
+                                            / "golden").glob("*.yaml"))
+           for item in yaml.safe_load(golden.read_text(encoding="utf-8"))["questions"]]
+    assert len(ids) > 40
+    for item_id in ids:
+        for suffix in ("", "-a2"):
+            assert home._scratchpad_name(f"scratch-{item_id}{suffix}.md")
+
+
 def test_scratch_of_the_web_chat_inside_a_work_tree_is_refused_before_anything_is_written(
         tmp_path, monkeypatch):
     repo = work_tree(tmp_path / "notes")

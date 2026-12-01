@@ -288,6 +288,21 @@ def scratch_dir() -> Path:
 _scratchpads: dict[str, tuple[int, int, bool]] = {}
 
 
+def _scratchpad_name(name: str) -> str:
+    """`name`, when it is one file name: not empty, not `.` or `..`, with no
+    `/`, no `os.sep` or `os.altsep`, and no NUL. A scratchpad is opened by
+    its name through a descriptor of the folder that was checked, and
+    O_NOFOLLOW guards only the last component: a name holding a separator or
+    a `..` would walk out of that folder and truncate whatever it reached
+    (`hop/../../repo/pad`). Anything else is a ValueError, raised before any
+    folder is created or any file opened; the name is not repeated in it."""
+    if (not name or name in (".", "..") or "\0" in name or "/" in name or os.sep in name
+            or (os.altsep is not None and os.altsep in name)):
+        raise ValueError("a scratchpad's name must be one file name, with no folder, no "
+                         "separator and no `..` in it; nothing was created")
+    return name
+
+
 def create_scratchpad(folder: Path, name: str, truncate: bool = False,
                       judged: bool = True) -> Path:
     """The scratchpad of one question, created in `folder` and judged where it
@@ -300,15 +315,19 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
     "scratch"), created, opened, and judged again on the path its descriptor
     holds; the file is created through that descriptor and never through a
     link at its name (O_NOFOLLOW), 0600 from the first byte, with O_EXCL — or
-    truncated, for a caller that reuses a name it chose (`truncate`). Its
-    device and inode are kept, so `append_scratchpad` writes to this file
-    only. `forget_scratchpad` drops them when the question is over.
+    truncated, for a caller that reuses a name it chose (`truncate`). `name`
+    is one file name and nothing more (`_scratchpad_name`), refused before
+    anything is created: a separator or a `..` in it would reach out of the
+    checked folder. Its device and inode are kept, so `append_scratchpad`
+    writes to this file only. `forget_scratchpad` drops them when the
+    question is over.
 
     `judged=False` is for the eval harness's results folder alone, whose
     output is out of ADR-032's scope until #209 (`EVAL_RESULTS_DIR`, inside
     the checkout by default): the work-tree check is left out, for the file
     and its appends, as it was before this check existed; everything else
     stays. #209 removes it."""
+    name = _scratchpad_name(name)
     folder = Path(folder)
     if judged:
         refuse_in_work_tree(folder, "scratch")
@@ -351,6 +370,7 @@ def append_scratchpad(path: str | Path, text: str) -> None:
     as the unit tests call them — has no file to hold to: it is created on
     its first append, through no link, and judged."""
     path = Path(path)
+    _scratchpad_name(path.name)
     known = _scratchpads.get(str(path))
     judged = known is None or known[2]
     if known is None:
