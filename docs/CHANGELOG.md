@@ -39,7 +39,10 @@
   value as well: the path is printed normalised (`//` and `/./` collapsed, `..` resolved), so it
   could hold part of a key and not the whole one. `ayl init` and the configuration no longer echo
   the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or `LLM_REASONING` either: the error names
-  the setting and what it may be. Pre-existing; found in the review of #206.
+  the setting and what it may be. A mistyped or blank `EMBED_BACKEND` now stops every command at
+  its start, with one line and exit status 2: it was read as it stood, and the preflight of
+  `ayl doctor`, `ayl books` and `ayl ask` printed it inside a table name. Pre-existing; found in
+  the review of #206.
 
 ## 0.5.2 (2026-11-13)
 

@@ -185,6 +185,10 @@ def test_the_two_config_env_forms_the_installer_refuses_are_refused_here_too(tmp
 @pytest.mark.parametrize("setting, refusal", [
     ("LLM_BACKEND", "LLM_BACKEND must be 'openrouter' or 'ollama'; the value set is neither "
                     "(not shown)"),
+    # Refused at import too: it was read as it stood, and every preflight
+    # printed it inside a table name ("missing tables: transcripts_<value>").
+    ("EMBED_BACKEND", "EMBED_BACKEND must be 'ollama' or 'openrouter' (blank is not the default "
+                      "for this one); the value set is neither (not shown)"),
     ("LLM_REASONING", "LLM_REASONING must be 'off' or 'provider'; the value set is neither "
                       "(not shown)"),
     ("MAX_OUTPUT_TOKENS", "MAX_OUTPUT_TOKENS must be a whole number; the value set is not one "
@@ -203,6 +207,34 @@ def test_a_refused_setting_is_named_without_its_value(tmp_path, setting, refusal
     assert child.returncode != 0
     assert refusal in child.stderr
     assert canary not in child.stderr and canary not in child.stdout
+
+
+@pytest.mark.parametrize("argv", [["doctor"], ["books"]])
+def test_a_preflight_does_not_print_an_embed_backend_it_cannot_use(tmp_path, argv):
+    """Found in review: EMBED_BACKEND was read as it stood, and the preflight
+    named the tables it built from it ("missing tables: transcripts_<value>"),
+    a key interpolated into it included. The import refuses it now, before
+    any command reaches its preflight."""
+    import secrets
+    canary = "cnry" + secrets.token_hex(8)
+    (tmp_path / ".env").write_text("EMBED_BACKEND=${OPENROUTER_API_KEY}\n", encoding="utf-8")
+    child = run_fresh(AS_A_SCRIPT + "from ask_your_library import ayl\n"
+                      f"raise SystemExit(ayl.main({argv!r}))",
+                      cwd=tmp_path, check=False, OPENROUTER_API_KEY=canary)
+    assert child.returncode == 2 and "Traceback" not in child.stderr
+    assert "EMBED_BACKEND must be 'ollama' or 'openrouter'" in child.stderr
+    assert canary not in child.stderr and canary not in child.stdout
+
+
+def test_a_blank_embed_backend_is_refused_at_import_and_a_blank_llm_backend_is_the_default(
+        tmp_path):
+    """The blank rule `ayl init` and the installer hold the two switches to:
+    LLM_BACKEND is read through `_env`, EMBED_BACKEND as it stands, which no
+    embedder answers to."""
+    child = run_fresh(PROBE, cwd=tmp_path, check=False, EMBED_BACKEND="")
+    assert child.returncode == 2 and "Traceback" not in child.stderr
+    assert "EMBED_BACKEND must be 'ollama' or 'openrouter'" in child.stderr
+    assert run_fresh(PROBE, cwd=tmp_path, check=False, LLM_BACKEND=" ").returncode == 0
 
 
 def test_an_unknown_embedding_backend_is_named_without_its_value():

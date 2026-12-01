@@ -91,14 +91,13 @@ MODE_LINE = {"local": "local — Ollama answers and embeds on this machine; no a
              # passage of the library goes.
              "custom": "neither mode `ayl init` writes — {llm} answers, OpenRouter embeds: "
                        "every passage of the library is sent there (a key, billed)"}
-# The values config.py accepts for each switch, and whether a blank value means
-# the default there: LLM_BACKEND is read through `_env` (blank is the default),
-# EMBED_BACKEND with `os.environ.get` (blank is a blank backend, which no
-# embedder answers to). Checked before any step, like config.py's own refusal
-# of a bad LLM_BACKEND — which stops the import before `ayl init` can run —
-# because a typo in EMBED_BACKEND passes the import and fails only at the
-# first `ayl add` or question.
-BACKENDS = ("ollama", "openrouter")
+# Whether a blank value of each switch means the default in config.py, which
+# accepts `config.BACKENDS` for both: LLM_BACKEND is read through `_env` (blank
+# is the default), EMBED_BACKEND with `os.environ.get` (blank is a blank
+# backend, which no embedder answers to). config.py refuses a bad value of
+# either at import, before `ayl init` can run; `switch_problems` holds the same
+# rule over the environment as the run finds it, and names where the value
+# came from.
 BLANK_IS_DEFAULT = {"LLM_BACKEND": True, "EMBED_BACKEND": False}
 
 # How long the demo build takes, said before the question. The whole corpus is
@@ -237,10 +236,10 @@ def switch_problems() -> list[str]:
         raw = os.environ.get(name)
         if raw is None or (BLANK_IS_DEFAULT[name] and not raw.strip()):
             continue
-        if raw not in BACKENDS:
-            allowed = (f"it must be one of {', '.join(BACKENDS)}, and the value set is neither "
-                       f"(not shown)" + ("" if BLANK_IS_DEFAULT[name] else
-                                         " (blank is not the default for this one)"))
+        if raw not in config.BACKENDS:
+            allowed = (f"it must be one of {', '.join(config.BACKENDS)}, and the value set is "
+                       f"neither (not shown)" + ("" if BLANK_IS_DEFAULT[name] else
+                                                 " (blank is not the default for this one)"))
             source = config.setting_source(name)
             found.append(held_back(f"{name} [{source}] is not a backend: {allowed}", (source,),
                                    f"{name} is not a backend: {allowed}; where it was set is "

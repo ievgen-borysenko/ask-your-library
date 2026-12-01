@@ -137,7 +137,24 @@ def setting_source(variable: str) -> str:
 # --- embeddings ------------------------------------------------------------
 # Backend selects both the embedder and the table suffix, so query and document
 # vectors always come from the same model.
-EMBED_BACKEND = os.environ.get("EMBED_BACKEND", "ollama")   # ollama | openrouter
+# The values each of the two mode switches accepts, EMBED_BACKEND here and
+# LLM_BACKEND below; `ayl init` checks both against this tuple.
+BACKENDS = ("ollama", "openrouter")
+EMBED_BACKEND = os.environ.get("EMBED_BACKEND", "ollama")
+if EMBED_BACKEND not in BACKENDS:
+    # Refused here, at import like LLM_BACKEND below, and not at the first
+    # embedding: every command builds its table names from it, and the
+    # preflight of `ayl doctor`, `ayl books` and `ayl ask` printed them
+    # ("missing tables: transcripts_<value>"). Blank is refused too: no
+    # embedder answers to it. The setting is named, not its value: a `.env`
+    # may interpolate anything into it, a key included. One line and exit 2,
+    # as `_unreadable` above, not a traceback: `ayl init` and the installer
+    # refuse this value with 2 and no traceback, and the test of that parity
+    # (tests/test_install_script.py) holds them to it.
+    print(f"error: EMBED_BACKEND must be {' or '.join(map(repr, BACKENDS))} (blank is not the "
+          f"default for this one); the value set is neither (not shown). Fix it where it is set, "
+          f"and run again.", file=sys.stderr)
+    raise SystemExit(2)
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_EMBED_MODEL = os.environ.get("OLLAMA_EMBED_MODEL", "bge-m3")
 OPENROUTER_EMBED_MODEL = os.environ.get("OPENROUTER_EMBED_MODEL", "openai/text-embedding-3-small")
