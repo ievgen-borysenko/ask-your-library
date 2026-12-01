@@ -1359,6 +1359,60 @@ def test_a_local_card_in_another_work_tree_of_this_repository_is_refused(
     assert not target.exists()
 
 
+def _case_variant(path: Path) -> Path:
+    """`path` with the case of its last component swapped."""
+    return path.with_name(path.name.swapcase())
+
+
+@pytest.mark.parametrize("spelled", ["the repository", "its linked worktree"])
+def test_a_local_card_is_refused_in_this_repository_spelled_in_another_case(
+        tmp_path, monkeypatch, spelled):
+    """Found in review: `in_repository` compared path strings, so on a
+    case-insensitive file system — macOS's default — the shelf run by a path
+    in another case (`.../Shelf-Main` for `.../shelf-main`) did not see its
+    own tree, and with the override set a local card of a NoDerivatives work
+    landed in the repository. Folders are compared by identity now (device
+    and inode), the repository root and the shared git directory alike, in
+    the shelf's own check and in the writer's."""
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    variant = _case_variant(main)
+    if not variant.exists():
+        pytest.skip("the temp file system is case-sensitive: no other spelling reaches it")
+    shelf = _load_shelf()
+    monkeypatch.setattr(shelf, "REPO", variant)
+    there = main if spelled == "the repository" else linked
+    monkeypatch.setattr(config, "AYL_HOME", there / "ayl")
+    monkeypatch.setenv(OVERRIDE, "1")
+    work = {"id": "demo-work", "cards": "local"}
+    with pytest.raises(RuntimeError, match="the licence boundary is the repository"):
+        shelf.card_path(work)
+    target = there / "ayl" / "cards" / "tech" / "demo-work.md"
+    target.parent.mkdir(parents=True)
+    with pytest.raises(RuntimeError, match="where it is never written"):
+        home.write_private(target, "# card\n", "cards", forbid_under=variant)
+    assert not target.exists()
+    assert home.in_repository(main / "x" / "card.md", variant)
+    assert home.in_repository(linked / "card.md", variant)
+    assert home.in_repository(_case_variant(linked) / "card.md", main)
+
+
+def test_the_repository_is_told_by_identity_not_by_its_spelling(tmp_path):
+    """The same rule without a case-insensitive file system: a symlinked
+    alias of the repository root, and a folder nested in a linked worktree,
+    are this repository; another clone at a path that differs by nothing
+    but a component is not."""
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(main, target_is_directory=True)
+    assert home.in_repository(alias / "deep" / "card.md", main)
+    assert home.in_repository(main / "deep" / "card.md", alias)
+    assert home.in_repository(linked / "a" / "b" / "card.md", alias)
+    other = tmp_path / "other"
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    assert not home.in_repository(other / "card.md", main)
+    assert not home.in_repository(tmp_path / "nowhere" / "card.md", main)
+
+
 def test_a_local_card_in_an_unrelated_repository_passes_with_the_override(tmp_path, monkeypatch,
                                                                           capsys):
     """The other half: a work tree of another repository is the reader's own,

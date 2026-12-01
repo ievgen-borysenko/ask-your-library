@@ -30,7 +30,8 @@
   `data/lancedb` refused in a checkout carries its move, with the override on the backup that reads
   it out. The local cards keep a second check the override does not reach: none is ever written
   inside this repository, in its tree or in any other work tree of it (a `git worktree add` sibling,
-  told apart by the git directory they share), the licence boundary of the NoDerivatives works. A
+  told apart by the git directory they share, compared by device and inode so a path spelled in
+  another case is no way round it), the licence boundary of the NoDerivatives works. A
   0.5.x setup with any of these inside a repository stops at its first command:
   [upgrading](upgrading.md#from-05x-to-060) has the moves. The UI smoke test keeps its server's
   state in the system temp directory, not under a `--basetemp` inside the checkout.

@@ -124,6 +124,16 @@ def git_common_dir(tree: Path) -> Path | None:
         return None
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode `path` names, links followed, or None when nothing
+    is there."""
+    try:
+        found = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return found.st_dev, found.st_ino
+
+
 def in_repository(path: Path, repository: Path) -> bool:
     """Whether `path` lands in `repository`: inside its tree, or inside ANY work
     tree of the same repository — one whose `.git` leads to the same common
@@ -131,19 +141,31 @@ def in_repository(path: Path, repository: Path) -> bool:
     add`), or the main checkout seen from a linked one. Each of those commits
     into, and publishes from, the one repository.
 
-    Resolved first, so a symlink counts where it points; every folder above
-    the path that holds a `.git` is asked, so a path nested in another
-    repository inside such a work tree counts too. A different repository —
-    another clone included, whose common directory is its own — does not."""
-    real, root = Path(path).resolve(), Path(repository).resolve()
-    if real.is_relative_to(root):
-        return True
-    tree = git_work_tree_of(root)
-    ours = git_common_dir(tree) if tree is not None else None
-    if ours is None:
-        return False
-    return any(git_common_dir(folder) == ours for folder in (real, *real.parents)
-               if (folder / ".git").exists())
+    Told by identity — device and inode — and never by spelling: on a
+    case-insensitive file system (macOS's default) `.../Shelf` and
+    `.../shelf` are one folder whose strings differ, and a symlinked alias is
+    the folder it names. Every folder on the path that exists, from the
+    deepest up, is compared with the repository's root, and each that holds a
+    `.git` has its common git directory compared with the repository's; a
+    folder not created yet is skipped. So a path nested in another repository
+    inside such a work tree counts too, and a different repository — another
+    clone included, whose common directory is its own — does not."""
+    real = Path(path).resolve()
+    root = _identity(repository)
+    tree = git_work_tree_of(Path(repository).resolve())
+    common = git_common_dir(tree) if tree is not None else None
+    ours = _identity(common) if common is not None else None
+    for folder in (real, *real.parents):
+        here = _identity(folder)
+        if here is None:
+            continue
+        if here == root:
+            return True
+        if ours is not None and (folder / ".git").exists():
+            theirs = git_common_dir(folder)
+            if theirs is not None and _identity(theirs) == ours:
+                return True
+    return False
 
 
 def work_tree_allowed() -> bool:

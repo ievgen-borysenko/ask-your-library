@@ -1907,7 +1907,9 @@ that moves that one kind of file out of the tree, which every refusal names firs
 **The one place the override does not reach.** A local card of the engineer's shelf is a
 model-written card of a NoDerivatives work, and none is ever written inside this repository — its
 tree, or any other work tree of the same repository (a `git worktree add` sibling, or the main
-checkout seen from one), told apart by the git directory they share (`home.in_repository`) —
+checkout seen from one), told apart by the git directory they share (`home.in_repository`, which
+compares folders by device and inode, never by spelling: a path in another case on a
+case-insensitive file system, or a symlinked alias, is still this repository) —
 whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
 (`fetch_tech_shelf.refuse_in_this_repository`, run before the shared check in `local_cards_dir`,
 `card_path` and `write_card`, so a reader there is told this rule, not to set an override that would
