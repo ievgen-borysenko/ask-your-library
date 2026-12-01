@@ -45,7 +45,8 @@
   interpolate a key into any setting (`OLLAMA_LLM_MODEL=${OPENROUTER_API_KEY}`), or into `AYL_HOME`
   and so into the `config.env` path a row names as its source, and those lines printed it while the
   key's own row was masked. Every line now goes through one check against the values of the
-  variables named as protected (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`): a line that holds one is
+  variables named as protected (`KEY`, `TOKEN`, `SECRET`, `PASS` — `PASSWORD`, `PASSWD`,
+  `PASSPHRASE` — in any case, every name the installer redacts included): a line that holds one is
   replaced whole by a line naming only its setting. Every line is judged by the raw value of each
   setting it was made from as well as by what it prints: an endpoint is printed as its scheme and
   host, and a path made from `AYL_HOME` or `LIBRARY_DB_PATH` (the header, a `config.env` source,

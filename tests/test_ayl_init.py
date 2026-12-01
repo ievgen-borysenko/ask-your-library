@@ -944,6 +944,52 @@ def test_a_switch_is_known_by_its_name_and_never_by_its_value(tmp_path, name, hi
         assert (f"  {setting}={shown}  [exported]" in child.stdout) is not hidden
 
 
+@pytest.mark.parametrize("name", ["MY_SERVICE_PASS", "my_service_password", "SMTP_PASSWD",
+                                  "Db_Passphrase", "my_api_key", "github_token"])
+def test_a_credential_named_in_any_case_or_as_a_pass_is_protected(tmp_path, name):
+    """Found in review: the name rule matched only upper-case KEY, TOKEN,
+    SECRET and PASSWORD, so `MY_SERVICE_PASS=false`, `my_service_password`
+    and `SMTP_PASSWD` printed their value inside `model-false`. Names are
+    folded to upper case, and `PASS` covers PASSWORD, PASSWD, PASSPHRASE and
+    `_PASS`."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, **{name: "false"},
+                      OLLAMA_LLM_MODEL="model-false")
+    assert child.returncode == 0, child.stderr
+    assert "model-false" not in child.stdout and "model-false" not in child.stderr
+    assert "  OLLAMA_LLM_MODEL: <row not shown: it holds a protected value>" in child.stdout
+
+
+def _installer_secret_patterns() -> list[str]:
+    """The glob patterns of `is_secret_name` in scripts/install-mac.sh, read
+    from the script: the `case` arm that returns 0 inside that function."""
+    text = (REPO / "scripts" / "install-mac.sh").read_text(encoding="utf-8")
+    body = text[text.index("is_secret_name() {"):]
+    body = body[:body.index("\n}\n")]
+    arm = next(line for line in body.splitlines() if line.strip().endswith(") return 0 ;;"))
+    return [pattern.strip() for pattern in arm.strip()[:-len(") return 0 ;;")].split("|")]
+
+
+def test_every_name_the_installer_redacts_is_protected_here():
+    """The installer prints the same resolution before this package exists, and
+    redacts by `is_secret_name`, upper-casing the name first. Every name its
+    patterns match — in upper case and in lower case, with several fillers
+    for each `*` — is protected by `protected.is_protected_name` too, unless
+    it is one of the switches NOT_SECRET_NAMES exempts on purpose."""
+    import fnmatch
+
+    from ask_your_library import protected
+    patterns = _installer_secret_patterns()
+    assert {"*_API_KEY", "*_KEY", "*_TOKEN", "*_SECRET", "*PASSWORD*", "*_PASS"} <= set(patterns), (
+        patterns)
+    for pattern in patterns:
+        for filler in ("", "MY", "MY_SERVICE", "A1"):
+            name = pattern.replace("*", filler)
+            assert fnmatch.fnmatchcase(name, pattern)
+            for spelled in (name, name.lower(), name.title()):
+                assert (protected.is_protected_name(spelled)
+                        or spelled.upper() in protected.NOT_SECRET_NAMES), (pattern, spelled)
+
+
 @pytest.mark.parametrize("value", [" ", "  ", "\t"])
 def test_a_protected_value_of_whitespace_alone_hides_no_line(tmp_path, value):
     """Found in review: a protected variable holding only whitespace hid every

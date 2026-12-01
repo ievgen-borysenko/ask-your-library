@@ -33,7 +33,8 @@ configuration before installing anything. Neither prints a URL-valued setting as
 its `scheme://host[:port]`, with "(path not shown)" when a path or query followed, and for a value
 with an `@` anywhere, or one that is not a plain URL, the words
 `<not shown: the value carries a credential or is not a plain URL>`. A variable named like a
-credential (`KEY`, `TOKEN`, `SECRET` or `PASSWORD` in its name) is shown as `<set, N chars>`, and
+credential (`KEY`, `TOKEN`, `SECRET` or `PASS` in its name, in any case: `PASSWORD`, `PASSWD`,
+`PASSPHRASE`, `my_service_password` included) is shown as `<set, N chars>`, and
 `ayl init` replaces any line that holds its value — anywhere in what the line prints or in the raw
 value of a setting it was made from, whatever the value's length — by one naming only the setting.
 The same rule names a configuration file that cannot be read by its role (`$AYL_HOME/config.env`,

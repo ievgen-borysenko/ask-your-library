@@ -5,9 +5,13 @@ anything else can check it: `ayl init --print-env-resolution`, which prints
 every line through it (`init_cmd.held_back`), and the errors `config` prints at
 import about a configuration file it cannot read.
 
-A variable is protected when its NAME carries a part of `NAME_PARTS` — the
-OpenRouter key, a LangSmith key, any `*_TOKEN`, `*_SECRET` or `*_PASSWORD` the
-shell happens to hold — unless the name is one of `NOT_SECRET_NAMES`. Its
+A variable is protected when its NAME carries a part of `NAME_PARTS`, in any
+case — the OpenRouter key, a LangSmith key, any `*_TOKEN`, `*_SECRET`,
+`*_PASSWORD`, `*_PASSWD`, `*_PASS` or `*_PASSPHRASE` the shell happens to
+hold, `my_service_password` as well — unless the name is one of
+`NOT_SECRET_NAMES`. It covers at least every name the installer's
+`is_secret_name` covers (`scripts/install-mac.sh`), which prints the same
+resolution before this package is installed. Its
 value is protected wherever it turns up, because a `.env` may interpolate it
 into any other setting (`${OPENROUTER_API_KEY}`).
 
@@ -20,22 +24,28 @@ Imports nothing from this package, so `config` can use it at import.
 import os
 from collections.abc import Iterable, Mapping
 
-# A variable whose name carries one of these holds a protected value.
-NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+# A variable whose name carries one of these, in any case, holds a protected
+# value. `PASS` covers `PASSWORD`, `PASSWD`, `PASSPHRASE` and `_PASS`; like
+# `KEY` it over-matches (`COMPASS`, `MONKEY`), which hides lines and never
+# prints a value.
+NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASS")
 
 # Variables whose names only look protected: switches that hold no secret by
 # what they are, known by name (Hugging Face's `TOKENIZERS_PARALLELISM` and
-# `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT`). Matched exactly, and
-# the only exemption by name: whatever value any other protected variable
-# holds — `false` and `1` included — is a value that may be a credential, and
-# it is looked for like any other.
+# `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT`). Matched exactly but
+# for case, and the only exemption by name: whatever value any other
+# protected variable holds — `false` and `1` included — is a value that may
+# be a credential, and it is looked for like any other.
 NOT_SECRET_NAMES = frozenset({"TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
                               "KEYTIMEOUT"})
 
 
 def is_protected_name(name: str) -> bool:
-    """Whether the variable called `name` holds a protected value."""
-    return name not in NOT_SECRET_NAMES and any(part in name for part in NAME_PARTS)
+    """Whether the variable called `name` holds a protected value: its name,
+    upper-cased, carries a part of NAME_PARTS and is not one of
+    NOT_SECRET_NAMES."""
+    folded = name.upper()
+    return folded not in NOT_SECRET_NAMES and any(part in folded for part in NAME_PARTS)
 
 
 def holds_protected(texts: Iterable[str], *, environ: Mapping[str, str] | None = None) -> bool:
