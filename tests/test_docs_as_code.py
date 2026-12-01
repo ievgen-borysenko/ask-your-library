@@ -639,6 +639,8 @@ SETTINGS_READ_OUTSIDE_THIS_TREE = {
     "OLLAMA_CONTEXT_LENGTH": "read by the Ollama server, which decides the context window",
     "TOKENIZERS_PARALLELISM": "read by Hugging Face's tokenizers; named as a switch that only "
                               "looks like a credential (`protected.NOT_SECRET_NAMES`)",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "read by huggingface_hub; named as a switch that only "
+                                     "looks like a credential (`protected.NOT_SECRET_NAMES`)",
 }
 
 

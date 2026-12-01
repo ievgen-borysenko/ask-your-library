@@ -39,10 +39,11 @@ value of a setting it was made from, whatever the value's length — by one nami
 The same rule names a configuration file that cannot be read by its role (`$AYL_HOME/config.env`,
 `the project's .env`) when its path holds such a value. The cost is accepted: a one- to
 three-character credential turns up in many lines by chance — a letter of a folder's name, a digit
-of a port — and hides every one of them, which hides rows and never prints a value. Only a
-variable's name exempts it: `TOKENIZERS_PARALLELISM` and zsh's `KEYTIMEOUT` are switches, not
-credentials; any other variable named like a credential is one, whatever its value looks like,
-`false` and `1` included. Nothing a server sends
+of a port — and hides every one of them, which hides rows and never prints a value. A value of
+whitespace alone holds nothing printable and hides nothing. Only a variable's name exempts it:
+`TOKENIZERS_PARALLELISM`, `HF_HUB_DISABLE_IMPLICIT_TOKEN` and zsh's `KEYTIMEOUT` are switches,
+not credentials; any other variable named like a credential is one, whatever its value looks
+like, `false` and `1` included. Nothing a server sends
 back — an error, an error body, a progress stage — is printed either: `ayl init` says in its own
 words that the server reported an error, with the HTTP status, and points to Ollama's own log.
 

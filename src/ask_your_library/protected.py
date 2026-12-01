@@ -24,11 +24,13 @@ from collections.abc import Iterable, Mapping
 NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 # Variables whose names only look protected: switches that hold no secret by
-# what they are, known by name (Hugging Face's `TOKENIZERS_PARALLELISM`,
-# zsh's `KEYTIMEOUT`). Matched exactly, and the only exemption: whatever value
-# any other protected variable holds — `false` and `1` included — is a value
-# that may be a credential, and it is looked for like any other.
-NOT_SECRET_NAMES = frozenset({"TOKENIZERS_PARALLELISM", "KEYTIMEOUT"})
+# what they are, known by name (Hugging Face's `TOKENIZERS_PARALLELISM` and
+# `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT`). Matched exactly, and
+# the only exemption by name: whatever value any other protected variable
+# holds — `false` and `1` included — is a value that may be a credential, and
+# it is looked for like any other.
+NOT_SECRET_NAMES = frozenset({"TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
+                              "KEYTIMEOUT"})
 
 
 def is_protected_name(name: str) -> bool:
@@ -42,7 +44,9 @@ def holds_protected(texts: Iterable[str], *, environ: Mapping[str, str] | None =
     set, or the value with surrounding whitespace stripped. Whatever its
     length, a value is a plain substring test — no token boundary, no
     allow-list of values — so a short PIN joined to a folder's name or to an
-    interpolated model name (`model8zQ`) is found as well as a whole key.
+    interpolated model name (`model8zQ`) is found as well as a whole key. A
+    value that is empty or whitespace alone holds nothing printable, and is
+    not looked for: matched, it would hide every line with a space in it.
 
     A caller passes what it would print AND the raw value of every setting
     that text was made from, because a printed form is not always the value as
@@ -56,9 +60,9 @@ def holds_protected(texts: Iterable[str], *, environ: Mapping[str, str] | None =
     value."""
     texts = [text for text in texts if text]
     for name, value in (os.environ if environ is None else environ).items():
-        if not is_protected_name(name):
+        if not is_protected_name(name) or not value.strip():
             continue
         for form in {value, value.strip()}:
-            if form and any(form in text for text in texts):
+            if any(form in text for text in texts):
                 return True
     return False

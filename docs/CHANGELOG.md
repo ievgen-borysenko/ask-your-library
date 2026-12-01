@@ -54,9 +54,10 @@
   line as in those raw values: a PIN joined to an interpolated model name (`model8zQ`) or to the
   name of the folder the project `.env` was found in (`dir8zQx`) hides the line. The cost is
   accepted: a one- to three-character value turns up in many lines by chance and hides each of
-  them, which never prints a value. Only a variable's name exempts it — `TOKENIZERS_PARALLELISM`
-  and zsh's `KEYTIMEOUT` are switches — and no value does, so a password that is literally
-  `false` is protected like any other. The error a malformed or unreadable `config.env` or
+  them, which never prints a value; a value of whitespace alone holds nothing printable and is
+  not looked for. Only a variable's name exempts it — `TOKENIZERS_PARALLELISM`,
+  `HF_HUB_DISABLE_IMPLICIT_TOKEN` and zsh's `KEYTIMEOUT` are switches — and no value does, so a
+  password that is literally `false` is protected like any other. The error a malformed or unreadable `config.env` or
   project `.env` stops every command with, before any check runs, names the file
   `$AYL_HOME/config.env` or `the project's .env` when its path holds a protected value. `ayl init` and the
   configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or

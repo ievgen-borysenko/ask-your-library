@@ -922,12 +922,14 @@ def test_an_unreadable_project_env_in_a_folder_holding_a_short_pin_is_named_by_i
 
 
 @pytest.mark.parametrize("name, hidden", [
-    ("TOKENIZERS_PARALLELISM", False), ("KEYTIMEOUT", False),
-    ("MY_SERVICE_PASSWORD", True), ("MY_API_KEY", True)])
+    ("TOKENIZERS_PARALLELISM", False), ("HF_HUB_DISABLE_IMPLICIT_TOKEN", False),
+    ("KEYTIMEOUT", False), ("MY_SERVICE_PASSWORD", True), ("MY_API_KEY", True)])
 @pytest.mark.parametrize("value", ["false", "1"])
 def test_a_switch_is_known_by_its_name_and_never_by_its_value(tmp_path, name, hidden, value):
-    """`TOKENIZERS_PARALLELISM` and zsh's `KEYTIMEOUT` are named like
-    credentials and are switches: they are not protected, so the rows that
+    """`TOKENIZERS_PARALLELISM`, `HF_HUB_DISABLE_IMPLICIT_TOKEN` and zsh's
+    `KEYTIMEOUT` are named like credentials and are switches (the second
+    found in review, hiding five lines of twenty-four at `1`): they are not
+    protected, so the rows that
     print `false` or hold a `1` are printed as they are. Found by the merge
     gate: values like these were once exempt whatever variable held them, so
     a password that is literally `false` printed inside `model-false`. The
@@ -942,23 +944,40 @@ def test_a_switch_is_known_by_its_name_and_never_by_its_value(tmp_path, name, hi
         assert (f"  {setting}={shown}  [exported]" in child.stdout) is not hidden
 
 
+@pytest.mark.parametrize("value", [" ", "  ", "\t"])
+def test_a_protected_value_of_whitespace_alone_hides_no_line(tmp_path, value):
+    """Found in review: a protected variable holding only whitespace hid every
+    line that has a space in it — all of them. It holds nothing printable, so
+    it is not looked for; its own row says only that it is set."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_SERVICE_PASSWORD=value,
+                      OPENROUTER_API_KEY=value)
+    assert child.returncode == 0, child.stderr
+    assert "not shown: it holds a protected value" not in child.stdout
+    assert f"  OPENROUTER_API_KEY=<set, {len(value)} chars>  [exported]" in child.stdout
+    assert "Where each setting comes from, highest first: exported" in child.stdout
+
+
 @pytest.mark.parametrize("value, text, held", [
     ("8zQ", "model-8zQ", True), ("8zQ", "model8zQ", True), ("8zQ", "8zQx", True),
     ("8zQ", "8zQ", True), ("-8z", "model-8z", True), ("/", "a/b", True),
     ("abcd", "xabcdx", True), (" 8zQ ", "model-8zQ", True),
     ("8zQ", "https://h8zQ.example", True), ("False", "x False y", True),
-    ("1", "a 1 b", True), ("   ", "a   b", True), ("8zQ", "model", False),
-    ("False", "x false y", False), ("", "anything", False)])
+    ("1", "a 1 b", True), (" 8z\t", "model-8z", True), ("8zQ", "model", False),
+    ("False", "x false y", False), ("", "anything", False), ("   ", "a   b", False),
+    ("\t \n", "a\t \nb", False)])
 def test_what_counts_as_holding_a_protected_value(value, text, held):
     """`protected.holds_protected`, the one rule: a protected value — as set,
     or stripped of surrounding whitespace — anywhere in a text, whatever its
-    length or its look; an empty one holds nothing. Only a variable's name
-    decides whether it is protected, so the same text is never held back for
-    a variable named like a setting or like a known switch."""
+    length or its look; an empty one, or one of whitespace alone, holds
+    nothing printable (found in review: matched, it hid every line with a
+    space). Only a variable's name decides whether it is protected, so the
+    same text is never held back for a variable named like a setting or like
+    a known switch."""
     from ask_your_library import protected
     assert protected.holds_protected([text], environ={"MY_SECRET": value}) is held
     assert protected.holds_protected(["", text], environ={"MY_PASSWORD": value}) is held
-    for name in ("MY_SETTING", "TOKENIZERS_PARALLELISM", "KEYTIMEOUT"):
+    for name in ("MY_SETTING", "TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
+                 "KEYTIMEOUT"):
         assert protected.holds_protected([text], environ={name: value}) is False
 
 
