@@ -159,6 +159,9 @@ OVERRIDES = {
     "backup": ("a backup", None, ""),
     "cards": ("the local cards", None, ""),
     "demo": ("the demo library", None, ""),
+    # The demo script's own `--cache-dir`: named on its command line, and moved
+    # by naming another, not by AYL_HOME.
+    "demo-cache": ("the demo build's cache", None, ""),
     None: ("files that may never be shared", None, ""),
 }
 
@@ -194,6 +197,8 @@ def refusal(path: Path, tree: Path, kind: str | None = None) -> str:
     under_home = given.absolute().is_relative_to(home) or real.is_relative_to(home)
     if kind == "backup":
         escape = "Name a backup directory outside any repository"
+    elif kind == "demo-cache":
+        escape = "Name another --cache-dir outside any repository"
     elif variable and under_home:
         escape = (f"Set {variable} to put {what} somewhere else, or set AYL_HOME to a folder "
                   f"outside any repository (the default is ~/AskYourLibrary){flag}")

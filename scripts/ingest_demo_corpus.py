@@ -126,13 +126,15 @@ def cache_output(path: Path) -> Path:
     link at the name — one an older cache left, pointing into a checkout —
     counts where it points, and refused inside a git work tree unless
     AYL_ALLOW_WORK_TREE=1, like the cache folders themselves
-    (`refuse_in_work_tree`, kind "demo"). An ordinary file, or a link to a
+    (`refuse_in_work_tree`, kind "demo-cache", whose refusal says to name
+    another --cache-dir rather than to move AYL_HOME, which this run's cache
+    does not follow). An ordinary file, or a link to a
     place in no work tree, is written as before. The folders are judged once
     before the first write (`main`); a file inside one can still be a link,
     and `write_text` and `open` follow it. Without --cache-dir, nothing."""
     if CACHE_NAMED:
         try:
-            refuse_in_work_tree(path, "demo")
+            refuse_in_work_tree(path, "demo-cache")
         except RuntimeError as error:
             raise SystemExit(f"{path}: a file of the demo cache is not written into a "
                              f"checkout. {error}") from None
@@ -1101,7 +1103,7 @@ def main(argv: list[str] | None = None) -> None:
                                             False)
         # A named cache is written to — the downloads and the prepared texts —
         # so it is judged like every other place this machine writes (ADR-032,
-        # kind "demo"): the folder and both subfolders, each resolved, so a
+        # kind "demo-cache"): the folder and both subfolders, each resolved, so a
         # `raw` or `prepared` that is a link into a checkout counts where it
         # points. Before the first write; and then each file, and each folder
         # created inside, right before it is written (`cache_output`). Without
@@ -1109,7 +1111,7 @@ def main(argv: list[str] | None = None) -> None:
         # documented one (ADR-026).
         try:
             for folder in (args.cache_dir, RAW_DIR, PREPARED_DIR):
-                refuse_in_work_tree(folder, "demo")
+                refuse_in_work_tree(folder, "demo-cache")
         except RuntimeError as error:
             raise SystemExit(f"--cache-dir {args.cache_dir}: name a folder outside any "
                              f"repository. {error}") from None

@@ -186,6 +186,7 @@ def test_a_cache_dir_inside_a_work_tree_is_refused_before_the_first_write(
     message = str(refused.value.code)
     assert "inside the git work tree" in message and "AYL_ALLOW_WORK_TREE=1" in message
     assert f"--cache-dir {cache}: name a folder outside any repository" in message
+    assert "Set AYL_HOME" not in message
     assert _written_in(repo) == []
     monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
     demo.main(argv)
@@ -232,6 +233,10 @@ def test_a_cache_file_linked_into_a_work_tree_is_not_written_through(isolated, t
     message = str(refused.value.code)
     assert f"{link}: a file of the demo cache is not written into a checkout" in message
     assert "inside the git work tree" in message and "AYL_ALLOW_WORK_TREE=1" in message
+    # The way out of a named cache is another --cache-dir; AYL_HOME does not
+    # move it (found in review).
+    assert "Name another --cache-dir outside any repository" in message
+    assert "Set AYL_HOME" not in message
     assert link.is_symlink()
     if target == "existing":
         assert tracked.read_text(encoding="utf-8") == "as committed\n"
