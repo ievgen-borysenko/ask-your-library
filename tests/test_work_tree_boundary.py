@@ -332,6 +332,35 @@ def test_index_named_with_db_on_ayl_add_passes_with_the_override(
     assert capsys.readouterr().err.count(NOTE + "the index at") == 1
 
 
+@pytest.mark.parametrize("planted", ["a symlink", "a hard link"])
+def test_a_lock_file_planted_as_a_second_name_of_a_checkout_file_is_refused(
+        tmp_path, capsys, fake_embedder, planted):  # noqa: F811
+    """Found by the merge gate: the index outside any work tree passed every
+    check, and taking its lock opened the lock file beside it by name and
+    truncated it, so a link planted there, or a hard link sharing a
+    checkout file's inode, emptied that file before anything was embedded.
+    The lock file is now opened without following a link at its name and
+    refused when it has a second name, before it is locked or written: the
+    command stops in one line, and the checkout's file is as it was."""
+    from ask_your_library.ingest.lock import lock_path
+
+    repo = work_tree(tmp_path / "notes")
+    tracked = repo / "tracked.txt"
+    tracked.write_text("as committed\n", encoding="utf-8")
+    index = tmp_path / "index"
+    if planted == "a symlink":
+        lock_path(index).symlink_to(tracked)
+    else:
+        os.link(tracked, lock_path(index))
+    books = tmp_path / "books"
+    write(books, "The Green Ledger - A. Keeper.txt", PARA * 4)
+    assert add_folder.main([str(books), "--db", str(index)]) == 1
+    err = capsys.readouterr().err
+    assert "its lock file" in err and "Nothing was written" in err and "Traceback" not in err
+    assert tracked.read_text(encoding="utf-8") == "as committed\n"
+    assert not (index / "transcripts_ollama.lance").exists()
+
+
 def test_index_named_with_db_is_refused_for_every_verb_that_opens_it(built, tmp_path,  # noqa: F811
                                                                      capsys):
     """`doctor` reads it, `backup` reads and recovers it, `restore` writes it:
