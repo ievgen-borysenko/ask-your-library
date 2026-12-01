@@ -242,8 +242,8 @@ def resolve_db_path(named: str | None = None, cwd: Path | None = None,
     if named is None:
         named = os.environ.get("LIBRARY_DB_PATH") or ""
     if named.strip():
-        return DbPathChoice(Path(named), 1, "LIBRARY_DB_PATH is set, and an explicit path is "
-                                            "always obeyed")
+        return DbPathChoice(Path(named), 1, "LIBRARY_DB_PATH is set, and this is the path it "
+                                            "names")
     table = tables_for(EMBED_BACKEND if backend is None else backend)["transcripts"]
     legacy = (Path.cwd() if cwd is None else Path(cwd)).absolute() / LEGACY_DB_PATH
     if (legacy / f"{table}.lance").is_dir():

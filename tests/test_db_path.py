@@ -48,7 +48,11 @@ def test_clause_1_an_explicit_path_is_obeyed_even_over_an_old_index(tmp_path):
                                     backend="ollama", home=tmp_path / "home")
     assert choice.clause == 1
     assert choice.path == config.Path("somewhere/else")      # as written, not resolved
-    assert "LIBRARY_DB_PATH is set" in choice.reason
+    # Which setting chose the path, and no promise that it can be opened: a
+    # path inside a git work tree is refused at its first use (found by the
+    # merge gate: `ayl doctor` refused the path this reason called "always
+    # obeyed").
+    assert choice.reason == "LIBRARY_DB_PATH is set, and this is the path it names"
 
 
 def test_a_blank_variable_is_unset_and_not_the_working_directory(tmp_path):

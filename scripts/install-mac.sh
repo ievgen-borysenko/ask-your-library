@@ -1091,11 +1091,12 @@ local_effect() {
 }
 
 # --- the two mode switches, in every mode -------------------------------------
-# Before anything is installed: config.py refuses a bad LLM_BACKEND at import,
-# and reads EMBED_BACKEND as it stands, so `EMBED_BACKEND=ollma` in a .env got
-# through a --hosted run's every step and failed at step 11, inside `ayl init`
-# — after Homebrew, uv, the models and the locked environment. The same values
-# `ayl init` refuses (exit 2), refused here first, with the same blank rule
+# Before anything is installed: config.py refuses both switches at import (a
+# bad LLM_BACKEND with a ValueError, a bad or blank EMBED_BACKEND with one line
+# and exit 2), so a typo in a .env would otherwise get through a --hosted
+# run's every step and fail at step 11, inside `ayl init` — after Homebrew,
+# uv, the models and the locked environment. The same values `ayl init`
+# refuses (exit 2), refused here first, with the same blank rule
 # (blank_is_default: the default for LLM_BACKEND, not for EMBED_BACKEND).
 for name in $BACKEND_VARS; do
     value="$(effective_value "$name")"
@@ -1755,7 +1756,9 @@ fi
 # Exit: 0 nothing to report, 3 only the missing index, 4 only the missing key,
 # 5 both, 6 the effective configuration is not the mode this run set up, 1
 # anything else — including a package that will not import, which is what a bad
-# LLM_BACKEND in a pre-existing .env does at config import time.
+# LLM_BACKEND in a pre-existing .env does at config import time (a bad
+# EMBED_BACKEND stops that import with exit 2 instead; the switch check above
+# refuses both before this runs).
 preflight_code='
 import os
 import sys

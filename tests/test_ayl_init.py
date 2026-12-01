@@ -1081,6 +1081,10 @@ def test_a_typo_in_embed_backend_from_a_dotenv_is_refused_with_its_source(machin
     assert f"EMBED_BACKEND [{dotenv}] is not a backend" in err
     assert "one of ollama, openrouter, and the value set is neither (not shown)" in err
     assert "ollma" not in err, "the value is not echoed: a .env may interpolate a key into it"
+    # Where every other command refuses it: at its start, since config.py
+    # refuses a bad backend at import, and no longer at the first embedding.
+    assert "Every command would refuse this configuration at its start" in err
+    assert "unknown embedding backend" not in err
     assert machine.tags.calls == 0 and machine.pulls == [] and not machine.home.exists()
 
 

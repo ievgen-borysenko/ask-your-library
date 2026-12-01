@@ -623,8 +623,8 @@ def _run(args) -> int:
     if bad:
         for sentence in bad:
             problem(f"{sentence}.")
-        problem("Every command would refuse this configuration (`ayl add` and `ayl ask` with "
-                "\"unknown embedding backend\"). Fix the value where it came from and run "
+        problem("Every command would refuse this configuration at its start, naming the "
+                "setting. Fix the value where it came from and run "
                 f"`{command('ayl init')}` again. Nothing was changed.")
         return 2
 
