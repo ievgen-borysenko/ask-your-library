@@ -60,6 +60,15 @@ nothing and says the book is not in the library (q16, owner's verdict 2026-09-19
 research control the planner did not route itself, where a planner or catalogue fallback searched instead). Quote provenance totals come from
 `validate`.
 
+**Where a run's output may go.** The reports and scratchpads land in `EVAL_RESULTS_DIR`
+(`eval/results/`, in the checkout) only on a run over the demo corpus alone: a golden set the
+checkout ships for it (`eval/golden/en-demo*.yaml`) over an index that holds no book outside
+`corpus/manifest.yaml` — `LIBRARY_DB_PATH=~/AskYourLibrary/demo/index`, since without it the
+harness reads your own index. Any other run, your own golden set or your own books, stops before
+anything is billed when its results folder (or, with `--record-plans`, its recordings folder) is
+inside a git work tree: set `EVAL_RESULTS_DIR` outside any repository, or `AYL_ALLOW_WORK_TREE=1`
+to keep it there on purpose ([ADR-032](adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override)).
+
 **Since 2026-09-16 the triple is a proof, not a measurement (#29).** The quote check runs at the
 `observe` gate now, before the answer is written: a quote confirmed in the passage it cites is kept,
 one found in another retrieved passage of the same step is re-pinned to that passage, one whose only

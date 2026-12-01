@@ -896,25 +896,165 @@ def test_a_scratch_folder_swapped_in_the_middle_of_a_question_gets_none_of_the_r
         assert "the first passage" in next(iter(aside.values()))
 
 
-def test_the_eval_harness_s_results_folder_is_no_sink_and_its_scratchpads_are_written(
-        tmp_path):
-    """ADR-032 names the eval harness's results folder as no sink: it is in
-    the checkout by default, and its scratchpads are runs over the demo
-    corpus. The per-question check is the reader's scratch folder's, so the
-    harness's runs (`scratch_is_a_sink=False`) write there as before, while
-    the same folder as a reader's scratch folder is refused."""
+def test_the_eval_harness_s_results_folder_is_no_sink_only_on_a_demo_run(tmp_path):
+    """ADR-032 names the eval harness's results folder as no sink on a run
+    over the demo corpus alone: it is in the checkout by default. Such a run
+    (`scratch_sink=None`) writes its scratchpads there as before. Any other
+    eval run's scratchpads are judged as the harness's output (kind "eval"),
+    refused with EVAL_RESULTS_DIR named; the same folder as a reader's
+    scratch folder is refused with ASK_SCRATCH_DIR named."""
     from ask_your_library import runner
     repo = work_tree(tmp_path / "checkout")
     results = repo / "eval" / "results"
     result = runner.run_question(ScratchGraph(), "q", [], results, lambda n, u: None,
                                  lambda question: "", scratchpad_name="scratch-q.md",
-                                 scratch_is_a_sink=False)
+                                 scratch_sink=None)
     assert result.ok
     assert "the second passage" in (results / "scratch-q.md").read_text(encoding="utf-8")
+    with pytest.raises(home.WorkTreeRefusal, match="Set EVAL_RESULTS_DIR"):
+        runner.run_question(ScratchGraph(), "q", [], results, lambda n, u: None,
+                            lambda question: "", scratchpad_name="scratch-q2.md",
+                            scratch_sink="eval")
+    assert not (results / "scratch-q2.md").exists()
     with pytest.raises(home.WorkTreeRefusal, match="ASK_SCRATCH_DIR"):
         runner.run_question(ScratchGraph(), "q", [], repo / "pads", lambda n, u: None,
                             lambda question: "")
     assert not (repo / "pads").exists()
+
+
+def _harness(name: str = "run_agent_eval"):
+    """An eval script, loaded the way the eval tests load it."""
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "eval" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"{name}_boundary", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _index_of(path: Path, books: list[str]) -> Path:
+    """A LanceDB holding one transcripts row per book key, as the ingest
+    writes them."""
+    import lancedb
+    lancedb.connect(path).create_table(
+        "transcripts_ollama", [{"chunk_id": str(i), "book": book, "book_id": "", "text": "t"}
+                               for i, book in enumerate(books)])
+    return path
+
+
+DEMO_BOOK = "Frankenstein — Mary Shelley"      # book_key of a manifest entry
+
+
+@pytest.mark.parametrize("golden, index, demo", [
+    ("en-demo.yaml", "absent", True), ("en-demo-catalog.yaml", "demo", True),
+    ("en-demo-extended.yaml", "demo", True), ("en-demo.yaml", "mixed", False),
+    ("en-demo.yaml", "private", False), ("en-tech.yaml", "demo", False),
+    ("a copy of en-demo.yaml", "demo", False), ("a set of the reader's", "absent", False)])
+def test_a_demo_run_is_a_shipped_demo_set_over_the_demo_corpus_s_books_alone(
+        tmp_path, monkeypatch, golden, index, demo):
+    """Found by the merge gate: the results folder was no sink for every eval,
+    so the documented custom-library mode — `GOLDEN_PATH=...
+    LIBRARY_DB_PATH=...` — wrote the reader's passages into the checkout's
+    `eval/results/`. A run is a demo run only when its golden set is one the
+    checkout ships for the demo corpus AND its index holds no book that is not
+    the demo corpus's (`ingest.foreign.foreign_books`, the rule `ayl init`
+    tells a demo library by)."""
+    from ask_your_library import config
+    harness = _harness()
+    shipped = Path(harness.__file__).resolve().parent / "golden"
+    if golden == "a copy of en-demo.yaml":
+        path = tmp_path / "en-demo.yaml"
+        path.write_bytes((shipped / "en-demo.yaml").read_bytes())
+    elif golden == "a set of the reader's":
+        path = tmp_path / "mine.yaml"
+        path.write_text("questions: []\n", encoding="utf-8")
+    else:
+        path = shipped / golden
+    monkeypatch.setattr(harness, "GOLDEN_PATH", path)
+    db = tmp_path / "index"
+    if index != "absent":
+        _index_of(db, {"demo": [DEMO_BOOK], "mixed": [DEMO_BOOK, "Mine — Me"],
+                       "private": ["Mine — Me"]}[index])
+    monkeypatch.setattr(config, "DB_PATH", db)
+    why = harness.not_a_demo_run()
+    assert (why is None) is demo, why
+    assert db.exists() is (index != "absent"), "the verdict creates no index"
+
+
+def test_every_demo_golden_set_is_shipped():
+    harness = _harness()
+    shipped = Path(harness.__file__).resolve().parent / "golden"
+    assert all((shipped / name).is_file() for name in harness.DEMO_GOLDEN_SETS)
+
+
+@pytest.mark.parametrize("script", ["run_agent_eval", "run_ablation", "run_plan_eval"])
+def test_an_eval_over_the_reader_s_books_refuses_a_results_folder_in_a_work_tree(
+        tmp_path, monkeypatch, capsys, script):
+    """The gate's case through each harness that writes into EVAL_RESULTS_DIR:
+    a set of the reader's over an index of the reader's, with the results
+    folder in a checkout, stops before anything is written or billed, names
+    EVAL_RESULTS_DIR and the override, and writes nothing there."""
+    from ask_your_library import config
+    from ask_your_library import graph as graph_module
+    module = _harness(script)
+    harness = module if script == "run_agent_eval" else module.harness
+    golden = tmp_path / "mine.yaml"
+    golden.write_bytes((Path(harness.__file__).resolve().parent / "golden"
+                        / "en-demo.yaml").read_bytes())
+    monkeypatch.setattr(harness, "GOLDEN_PATH", golden)
+    monkeypatch.setattr(config, "DB_PATH", _index_of(tmp_path / "index", ["Mine — Me"]))
+    repo = work_tree(tmp_path / "checkout")
+    results = repo / "eval" / "results"
+    monkeypatch.setattr(harness, "RESULTS_DIR", results)
+    monkeypatch.setattr(module, "RESULTS_DIR", results, raising=False)
+    for graph in (harness, graph_module):
+        monkeypatch.setattr(graph, "build_graph", lambda *a, **k: pytest.fail("graph built"))
+    with pytest.raises(SystemExit) as refused:
+        module.main([])
+    assert refused.value.code == 2
+    err = capsys.readouterr().err
+    assert "this is no run over the demo corpus alone" in err
+    assert "golden set (GOLDEN_PATH) is not one this checkout ships" in err
+    assert "Set EVAL_RESULTS_DIR" in err and "AYL_ALLOW_WORK_TREE=1" in err
+    assert not results.exists()
+
+
+def test_an_eval_over_the_reader_s_books_refuses_plan_recordings_in_a_work_tree(
+        tmp_path, monkeypatch, capsys):
+    """--record-plans on such a run: the recordings folder, committed by
+    design and in the checkout by default, is judged as well, with
+    AYL_PLAN_RECORDINGS_DIR named."""
+    from ask_your_library import config
+    harness = _harness()
+    monkeypatch.setattr(config, "DB_PATH", _index_of(tmp_path / "index", ["Mine — Me"]))
+    monkeypatch.setattr(harness, "RESULTS_DIR", tmp_path / "results")
+    repo = work_tree(tmp_path / "checkout")
+    monkeypatch.setenv("AYL_PLAN_RECORDINGS_DIR", str(repo / "eval" / "recordings"))
+    monkeypatch.setattr(harness, "build_graph", lambda *a, **k: pytest.fail("graph built"))
+    with pytest.raises(SystemExit) as refused:
+        harness.main(["--record-plans"])
+    assert refused.value.code == 2
+    err = capsys.readouterr().err
+    assert "the index holds 1 book(s) that are not the demo corpus's" in err
+    assert "Set AYL_PLAN_RECORDINGS_DIR" in err and "AYL_ALLOW_WORK_TREE=1" in err
+    assert not (repo / "eval").exists()
+
+
+def test_the_override_and_a_demo_run_let_the_results_folder_be_in_a_work_tree(
+        tmp_path, monkeypatch):
+    """The two ways the results folder stays in a checkout: a run over the
+    demo corpus alone, which ADR-032 leaves unjudged, and the override."""
+    from ask_your_library import config
+    harness = _harness()
+    results = work_tree(tmp_path / "checkout") / "eval" / "results"
+    monkeypatch.setattr(config, "DB_PATH", _index_of(tmp_path / "index", [DEMO_BOOK]))
+    harness.refuse_output_in_work_tree(results)
+    monkeypatch.setattr(config, "DB_PATH", _index_of(tmp_path / "mine", ["Mine — Me"]))
+    with pytest.raises(SystemExit):
+        harness.refuse_output_in_work_tree(results)
+    monkeypatch.setenv(OVERRIDE, "1")
+    harness.refuse_output_in_work_tree(results)
 
 
 def test_scratch_of_the_web_chat_inside_a_work_tree_is_refused_before_anything_is_written(
