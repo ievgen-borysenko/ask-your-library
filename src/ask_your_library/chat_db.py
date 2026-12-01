@@ -150,7 +150,14 @@ def check_chat_db(connection, ddl: str, path: str = "the chat database",
     even where the names agree.
 
     Never raises: it is handed a live connection at startup and a traceback
-    there is a UI that does not start."""
+    there is a UI that does not start.
+
+    The path is named through `home.shown_path` (kind "chat"), and an error's
+    text is judged whole by the same rule: these lines go to the web chat's
+    log. Imported here, so this module still loads no configuration."""
+    from .home import screened, shown_path
+
+    path = shown_path(path, "chat")
     problems: list[str] = []
     try:
         recorded = stored_version(connection)
@@ -174,5 +181,8 @@ def check_chat_db(connection, ddl: str, path: str = "the chat database",
                     f"conversation history in it is lost — back it up first with "
                     f"`{command('ayl backup <dir>')}`), or add the column(s) by hand.")
     except Exception as error:                # a file that is not SQLite at all
-        problems.append(f"{path} could not be checked ({type(error).__name__}: {error})")
+        detail = screened(f"{type(error).__name__}: {error}",
+                          f"{type(error).__name__}, its text not shown: it holds the value of a "
+                          f"protected setting", str(error), kind="chat")
+        problems.append(f"{path} could not be checked ({detail})")
     return problems

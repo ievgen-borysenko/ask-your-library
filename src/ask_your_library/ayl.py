@@ -377,9 +377,14 @@ def run_ui(rest: list[str]) -> int:
                     "(AYL_CHAINLIT_DIR's parent, else $AYL_HOME/ui) on every start.",
         epilog="Every other argument goes to `chainlit run` verbatim (`-w` to reload "
                f"on edit). Needs the `ui` extra: {hints.ui_extra(cli.package_version())}.")
-    parser.add_argument("--host", default=launcher.default_host(),
+    host = launcher.default_host()
+    # CHAINLIT_HOST as the reader set it, not yet checked: through the same
+    # rule as every path this help names.
+    shown_host = home.screened(host, "(not shown: it holds the value of a protected setting)",
+                               host, kind=None)
+    parser.add_argument("--host", default=host,
                         help=f"the address to bind — an IPv4 address or a DNS name (default: "
-                             f"CHAINLIT_HOST, now {launcher.default_host()}; anything but "
+                             f"CHAINLIT_HOST, now {shown_host}; anything but "
                              f"loopback serves the chat to the network). An IPv6 literal is "
                              f"refused: the server's own Host check cannot match a bracketed "
                              f"one, so it would answer 400 to every browser")

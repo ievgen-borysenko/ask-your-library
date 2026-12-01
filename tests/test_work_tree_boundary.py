@@ -1749,6 +1749,68 @@ def test_the_scripts_refusals_never_print_a_protected_value(tmp_path, monkeypatc
     assert list(cache.iterdir()) == [cache / ".git"]
 
 
+@pytest.mark.parametrize("call", [
+    "from ask_your_library import ayl\nsys.exit(ayl.main(['add', '--help']))",
+    "from ask_your_library.ingest import add_folder\nsys.exit(add_folder.ayl_add_main(['--help']))",
+    "from ask_your_library import ayl\nsys.exit(ayl.main(['ui', '--help']))",
+], ids=["ayl add --help", "ayl-add --help", "ayl ui --help"])
+def test_every_help_that_names_a_setting_s_value_never_prints_a_protected_one(tmp_path, canary,
+                                                                              call):
+    """Found by the re-review: the ingest parser's `--db` help printed the
+    configured index as it was, through `ayl add --help` and `ayl-add
+    --help`, and `ayl ui --help` printed CHAINLIT_HOST as the reader set it.
+    Each now goes through the same rule as the `--db` help of the other
+    verbs. Run in a fresh process: the help is built from settings read at
+    import."""
+    child = run_fresh(f"import sys\n{call}", check=False,
+                      LIBRARY_DB_PATH=str(tmp_path / f"lib-{canary}" / "index"),
+                      CHAINLIT_HOST=f"{canary}.example", AYL_TEST_CANARY_TOKEN=canary)
+    assert child.returncode == 0
+    assert canary not in child.stdout + child.stderr
+    assert "not shown: it holds the value of a protected setting" in " ".join(
+        child.stdout.split())
+
+
+def test_the_chat_database_s_schema_lines_never_print_a_protected_value(tmp_path, canary):
+    """`chat_db.check_and_record`'s problems, which the web chat logs at its
+    start: the database's path, and an error whose text names it."""
+    import sqlite3
+
+    from ask_your_library import chat_db
+
+    path = tmp_path / f"chat-{canary}" / "chat.db"
+
+    class NotSqlite:
+        def execute(self, *args, **kwargs):
+            raise sqlite3.DatabaseError(f"file is not a database: {path}")
+    problems = chat_db.check_and_record(NotSqlite(), "", str(path))
+    assert len(problems) == 1 and canary not in problems[0]
+    assert problems[0].startswith(f"{home.NOT_SHOWN} could not be checked (DatabaseError, ")
+
+
+def test_the_catalogue_s_errors_never_print_a_protected_value(tmp_path, monkeypatch, canary):
+    """`library.list_books`'s two refusals: an index without its full-text
+    table, and a table LanceDB could not read, whose error names its files."""
+    import lancedb
+
+    from ask_your_library import library
+
+    index = tmp_path / f"lib-{canary}" / "index"
+    monkeypatch.setattr(library, "DB_PATH", index)
+    with pytest.raises(RuntimeError, match="without the full-text table") as refused:
+        library.list_books()
+    assert canary not in str(refused.value) and home.NOT_SHOWN in str(refused.value)
+
+    class Unreadable:
+        def open_table(self, name):
+            raise OSError(f"no such file: {index / name}.lance")
+    monkeypatch.setattr(lancedb, "connect", lambda path: Unreadable())
+    monkeypatch.setattr(library, "has_table", lambda db, name: True)
+    with pytest.raises(RuntimeError, match="could not read the table") as refused:
+        library.list_books()
+    assert canary not in str(refused.value) and home.NOT_SHOWN in str(refused.value)
+
+
 def _moved_home(machine, monkeypatch, home_path: Path) -> None:
     """`machine`'s AYL_HOME, its config.env and its default index moved to
     `home_path`: a folder whose name holds the protected value, as a `.env`
@@ -1817,7 +1879,7 @@ def test_the_help_s_index_and_the_ask_line_never_print_a_protected_value(tmp_pat
                       "sys.exit(ayl.main(['doctor', '--help']))", check=False,
                       LIBRARY_DB_PATH=str(tmp_path / f"lib-{canary}" / "index"),
                       AYL_TEST_CANARY_TOKEN=canary)
-    assert child.returncode == 0, child.stderr
+    assert child.returncode == 0
     assert canary not in child.stdout + child.stderr
     assert home.NOT_SHOWN in " ".join(child.stdout.split())     # argparse wraps the help
     line = add_folder.ask_line(tmp_path / f"lib-{canary}" / "index", named=True)

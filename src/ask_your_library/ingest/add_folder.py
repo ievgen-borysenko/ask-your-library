@@ -1138,7 +1138,7 @@ def build_parser(prog: str = "ayl-add") -> argparse.ArgumentParser:
                         help="embedding backend; also selects the table suffix")
     parser.add_argument("--db", type=Path, default=None,
                         help=f"LanceDB directory (default: LIBRARY_DB_PATH, else "
-                             f"$AYL_HOME/index; now {DB_PATH})")
+                             f"$AYL_HOME/index; now {shown_path(DB_PATH)})")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the books, sections and chunk counts and the diff against "
                              "the book ledger; embed and write nothing")

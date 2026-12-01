@@ -73,7 +73,9 @@
   books`, `ayl init`, `ayl add`, `ayl backup`, `ayl restore` and the preflight that name an index,
   a backup, a chat database or a configuration file (`index:`, `Database not found:`, `your
   index:`, `would write`, `backup written to`, `index restored to`) say
-  `(path not shown: ...)` in place of such a path (`home.shown_path`). `ayl init` and the
+  `(path not shown: ...)` in place of such a path (`home.shown_path`), as do the `--help` of every
+  verb that names the configured index or `CHAINLIT_HOST`, the web chat's chat-schema warnings and
+  the catalogue's errors. `ayl init` and the
   configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or
   `LLM_REASONING` either, nor of a numeric setting, whether it does not parse or parses and is out
   of range (`MAX_CLARIFY_CANDIDATES` above 5, a `CHAPTER_SCAN_CHARS` below `CHAPTER_HIT_CHARS`):
