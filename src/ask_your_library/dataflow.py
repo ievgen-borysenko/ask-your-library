@@ -156,6 +156,22 @@ WORDED_HERE = "ayl_worded_here"
 # What a failure line may grow to: the web chat cuts at 200, an eval summary at
 # 160; this bounds the CLI's line, the history file and the reports.
 MAX_FAILURE_CHARS = 500
+# A path in failure text: absolute, or under `~` or `<repo>` as
+# `paths.redact_paths` writes them; never the `//` of a URL (after a scheme's
+# `:`) or a slash inside a word. Ends at whitespace, a quote, a comma, a
+# semicolon, a colon or a bracket, which a sentence puts after a path.
+PATH_IN_TEXT = re.compile(r"(?<![\w:/.~<>\]-])(?:~|<repo>)?/[^\s'\"`,;:()]+")
+SHORT_PATH_CHARS = 48
+
+
+def _short_path(match: re.Match) -> str:
+    """A long path as its last part (`…/name`), itself cut to a few dozen
+    characters; a short one as it is."""
+    path = match.group(0)
+    if len(path) <= SHORT_PATH_CHARS:
+        return path
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    return "…/" + (last if len(last) <= 32 else last[:31] + "…")
 
 
 def _shown_in_text(match: re.Match) -> str:
@@ -224,9 +240,21 @@ def failure_text(error: BaseException) -> str:
 def clean_failure_text(text: str) -> str:
     """`text` as a failure line may carry it: every URL reduced, control
     characters dropped, line breaks folded into spaces, cut at MAX_FAILURE_CHARS.
-    Also for failure text stored before 0.5.1 (eval/summarize_report.py)."""
+    Also for failure text stored before 0.5.1 (eval/summarize_report.py).
+
+    A text over the limit gives up its paths before its words: each long path
+    is shortened to its last part (`…/name`), and if that is not enough every
+    path becomes `…`, and only then is the text cut. So a refusal whose paths
+    are long (a deep temp folder, a checkout far down) keeps its reason and
+    its remedy (the setting that moves the file, the override), which come
+    after the paths it names."""
     from .sanitize import strip_control_chars
     text = " ".join(strip_control_chars(redact_urls(text)).split())
+    if len(text) > MAX_FAILURE_CHARS:
+        shorter = PATH_IN_TEXT.sub(_short_path, text)
+        if len(shorter) > MAX_FAILURE_CHARS:
+            shorter = PATH_IN_TEXT.sub("…", text)
+        text = shorter
     if len(text) > MAX_FAILURE_CHARS:
         text = text[:MAX_FAILURE_CHARS - 1].rstrip() + "…"
     return text

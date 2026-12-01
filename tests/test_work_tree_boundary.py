@@ -875,14 +875,22 @@ def files_in(folder: Path) -> dict[str, str]:
             for path in sorted(folder.rglob("*")) if path.is_file() and ".git" not in path.parts}
 
 
+@pytest.mark.parametrize("depth", ["a short path", "a very long path"])
 def test_a_scratch_folder_swapped_for_a_link_between_two_questions_is_refused(
-        tmp_path, monkeypatch, capsys):
+        tmp_path, monkeypatch, capsys, depth):
     """Found by the merge gate: `ayl ask` judged its scratch folder once,
     before the interactive loop. Swapped for a link into a checkout at the
     prompt, the next question's passages went there. Every question's
     scratchpad is now created through `home.create_scratchpad`, which judges
     the folder where it lands, so the second question is refused, and the
-    web chat, which runs its questions through the same runner, with it."""
+    web chat, which runs its questions through the same runner, with it.
+
+    And the failure line keeps the refusal's reason and remedy under a long
+    temp folder (found by the merge gate: the 500-character cut fell inside
+    the reason when the paths were long): the paths are shortened first."""
+    if depth == "a very long path":
+        tmp_path = tmp_path.joinpath(*[f"a-folder-with-a-rather-long-name-{n}" for n in range(8)])
+        tmp_path.mkdir(parents=True)
     repo = work_tree(tmp_path / "notes")
     (repo / "pads").mkdir()
     scratch = tmp_path / "scratch"
@@ -907,10 +915,36 @@ def test_a_scratch_folder_swapped_for_a_link_between_two_questions_is_refused(
     monkeypatch.setattr("builtins.input", ask)
     cli.main([])
     # The run's failure line, as the CLI prints any failed question.
-    assert "the scratchpads would land in a checkout" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "the scratchpads would land in a checkout" in err
+    assert "Set ASK_SCRATCH_DIR" in err and f"{OVERRIDE}=1" in err
     assert files_in(repo) == {}, "nothing of the second question reached the checkout"
     first = files_in(tmp_path / "scratch-aside")
     assert len(first) == 1 and "the second passage" in next(iter(first.values()))
+
+
+@pytest.mark.parametrize("kind, remedy", [("scratch", "Set ASK_SCRATCH_DIR"),
+                                          ("chat", "Set AYL_CHAINLIT_DIR"),
+                                          ("index", "Set LIBRARY_DB_PATH")])
+def test_a_failure_line_gives_up_long_paths_before_the_refusal_s_reason_and_remedy(
+        tmp_path, kind, remedy):
+    """The bounded failure line (`dataflow.failure_text`, 500 characters)
+    shortens each long path to its last part, then drops the paths if that is
+    not enough, and only then cuts: a refusal naming paths of any length
+    keeps why it refused and the ways out. A URL in the same line is left as
+    `redact_urls` reduced it, and a short line keeps its paths whole."""
+    from ask_your_library import dataflow
+
+    deep = tmp_path.joinpath(*[f"a-folder-with-a-rather-long-name-{n}" for n in range(12)])
+    for path in (deep / "here" / "file", deep / ("x" * 200) / "file"):
+        line = dataflow.failure_text(RuntimeError(
+            "http://127.0.0.1:11434 answered; " + home.refusal(path, deep, kind)))
+        assert len(line) <= dataflow.MAX_FAILURE_CHARS
+        assert "would land in a checkout" in line and remedy in line
+        assert f"{OVERRIDE}=1 to keep it in a work tree on purpose." in line
+        assert line.startswith("http://127.0.0.1:11434 answered; ")
+    short = "/srv/library/a-folder-with-a-rather-long-name/and/deeper/still is not readable"
+    assert dataflow.failure_text(RuntimeError(short)) == short
 
 
 @pytest.mark.parametrize("swap", ["a link to a checkout folder", "the folder moved into one"])
