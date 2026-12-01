@@ -606,6 +606,36 @@ def test_a_restore_onto_a_chat_link_in_a_work_tree_is_refused_and_touches_nothin
     assert chat_rows(live) == ["the live history"]
 
 
+def test_a_chat_folder_swapped_for_a_link_while_the_index_is_copied_is_refused(
+        built, tmp_path, monkeypatch):  # noqa: F811
+    """Found by the merge gate: a restore judged the chat database's folder
+    before the index was copied, then staged and published the database
+    through that folder's path, so a folder swapped meanwhile for a link into
+    a work tree received it, without the override. The database is now
+    published through `home.write_private`, which judges the folder it opens
+    when it writes, and again right before the rename: the swap is refused,
+    the index stays restored, and nothing lands in the work tree."""
+    from ask_your_library.ingest import backup as backup_module
+
+    taken = backup(tmp_path / "db", tmp_path / "backups",
+                   chat_db=chat_db(tmp_path, rows=("from the backup",)))
+    folder = tmp_path / "chat"
+    folder.mkdir()
+    repo = work_tree(tmp_path / "notes")
+    copy_the_index = backup_module._copy_tree
+
+    def and_swap_the_chat_folder(source, target, skip=frozenset()):
+        copy_the_index(source, target, skip)
+        folder.rmdir()
+        folder.symlink_to(repo, target_is_directory=True)
+    monkeypatch.setattr(backup_module, "_copy_tree", and_swap_the_chat_folder)
+    with pytest.raises(BackupError, match="the chat database was not") as refused:
+        restore(taken, tmp_path / "restored", chat_db=folder / "chat.db")
+    assert "inside the git work tree" in str(refused.value)
+    assert (tmp_path / "restored" / "transcripts_ollama.lance").is_dir()
+    assert sorted(path.name for path in repo.iterdir()) == [".git"]
+
+
 @pytest.mark.parametrize("through", ["restore", "ayl restore"])
 def test_an_existing_chat_db_in_a_work_tree_left_alone_does_not_block_the_index(
         built, tmp_path, capsys, through):  # noqa: F811

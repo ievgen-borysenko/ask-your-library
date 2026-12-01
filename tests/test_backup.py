@@ -638,27 +638,36 @@ def test_a_symlink_planted_in_a_backup_fails_verification_and_the_restore(built,
 
 # --- the chat restore is staged too ------------------------------------------
 
-def test_a_failed_chat_restore_leaves_the_live_history_alone(built, tmp_path, monkeypatch):
+@pytest.mark.parametrize("fails", ["the snapshot", "the write"])
+def test_a_failed_chat_restore_leaves_the_live_history_alone(built, tmp_path, monkeypatch,
+                                                             fails):
     """`Connection.backup()` writes INTO a database, so the target used to be
     deleted first — and a failure there destroyed the reader's history with
-    nothing to put back."""
+    nothing to put back. A failure in the snapshot, or in writing the new
+    file before it is renamed over the name, leaves the history and no
+    temporary file beside it."""
+    from ask_your_library import home
+
     live = chat_db(tmp_path, rows=("the history I still have",), wal=True)
     target = backup(tmp_path / "db", tmp_path / "backups", chat_db=live)
     calls = {"n": 0}
-    real = backup_module.copy_chat_db
 
-    def fail_on_the_restore(source, dest):
+    def disk_went_away(*args):
         calls["n"] += 1
         raise OSError("disk went away")
 
-    monkeypatch.setattr(backup_module, "copy_chat_db", fail_on_the_restore)
+    if fails == "the snapshot":
+        monkeypatch.setattr(backup_module, "chat_db_snapshot", disk_went_away)
+    else:
+        monkeypatch.setattr(home, "_before_replace", disk_went_away)
     with pytest.raises(OSError, match="disk went away"):
         restore(target, tmp_path / "db", chat_db=live, force=True)
-    monkeypatch.setattr(backup_module, "copy_chat_db", real)
+    monkeypatch.undo()
 
     assert calls["n"] == 1
     assert chat_rows(live) == ["the history I still have"]
-    assert not list(live.parent.glob("chat.db.restoring-*"))
+    assert {path.name for path in live.parent.glob("*chat.db*")} <= {
+        "chat.db", "chat.db-shm", "chat.db-wal"}, "a temporary file was left"
 
 
 def test_the_chat_restore_replaces_by_rename(built, tmp_path):

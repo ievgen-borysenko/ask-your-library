@@ -580,7 +580,8 @@ def _lands_under(root: Path, folder: Path, directory: int | None) -> bool:
 
 
 def write_private(path: Path, text: str | bytes | Iterable[bytes], kind: str | None = None,
-                  forbid_under: Path | None = None) -> Path:
+                  forbid_under: Path | None = None, *, replace_link: bool = False,
+                  also_remove: Iterable[str] = ()) -> Path:
     """Write `text` to `path` under `AYL_HOME` without ever writing through
     what is already there. `text` is a string (written as UTF-8), bytes, or
     an iterable of byte blocks (a download streamed to the file).
@@ -601,8 +602,16 @@ def write_private(path: Path, text: str | bytes | Iterable[bytes], kind: str | N
     checkout, the licence boundary of a NoDerivatives card. It is judged on
     the folder that is opened and on the path its descriptor holds, before the
     first byte and again right before the rename, so a link retargeted after a
-    caller's own check cannot carry the file there."""
-    path = private_file(path, kind)
+    caller's own check cannot carry the file there.
+
+    `replace_link` is for a file whose name may be a link the caller replaces
+    on purpose (a restored chat database): the link is not refused, and the
+    rename replaces it, never following it; where it points is still judged.
+    `also_remove` names files of the same folder removed through its
+    descriptor once the file is in place (a replaced database's journal).
+    Neither changes where anything is written."""
+    path = Path(path)
+    path = refuse_in_work_tree(path, kind) if replace_link else private_file(path, kind)
     folder = refuse_in_work_tree(path.parent.resolve(), kind)
 
     def forbidden(directory: int | None) -> bool:
@@ -661,6 +670,11 @@ def write_private(path: Path, text: str | bytes | Iterable[bytes], kind: str | N
             os.unlink(temporary, dir_fd=directory)
             raise RuntimeError(refusal_text)
         os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        for name in also_remove:
+            try:
+                os.unlink(name, dir_fd=directory)
+            except FileNotFoundError:
+                pass
     except BaseException:
         try:
             os.unlink(temporary, dir_fd=directory)

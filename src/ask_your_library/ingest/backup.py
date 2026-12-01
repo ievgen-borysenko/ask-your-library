@@ -54,7 +54,8 @@ import lancedb
 
 from ..chat_db import SCHEMA_VERSION as CHAT_SCHEMA_VERSION
 from ..config import refuse_index_in_work_tree
-from ..home import HIDDEN, WorkTreeRefusal, refuse_in_work_tree, screened, shown_path
+from ..home import (HIDDEN, WorkTreeRefusal, refuse_in_work_tree, screened, shown_path,
+                    write_private)
 from ..index_meta import (CARD_CHUNKER_VERSION, CHUNKER_VERSION, META_TABLE,
                           SCHEMA_VERSION)
 from ..paths import redact_paths
@@ -178,6 +179,16 @@ def _refuse_symlinks(root: Path, what: str) -> None:
         f"follow them and write whatever they point at, while the manifest's digests skip "
         f"them, so the backup would not be the directory it claims to be. LanceDB writes no "
         f"symlinks; remove them (or copy the real files in) and try again.")
+
+
+def chat_db_snapshot(source: Path) -> bytes:
+    """The bytes of one consistent snapshot of the chat database, taken
+    through SQLite's backup API (`copy_chat_db`'s reason) into memory, so
+    nothing of it is staged in any folder before it is published."""
+    with contextlib.closing(sqlite3.connect(source)) as live, \
+            contextlib.closing(sqlite3.connect(":memory:")) as copy:
+        live.backup(copy)
+        return copy.serialize()
 
 
 def copy_chat_db(source: Path, target: Path) -> bool:
@@ -581,24 +592,24 @@ def _restore_chat_db(backup_dir: Path, target_chat: Path | None, writes: bool, f
             # consistent database and never a main file beside somebody else's
             # write-ahead log. The target's own sidecars go: left behind, they
             # would be read as this database's journal.
-            # Built beside the live file and moved over it, never deleted
-            # first: `Connection.backup()` writes INTO a database, so the old
-            # code unlinked the target before it had a replacement — and a
-            # failure there (a full disk, an unreadable snapshot, an interrupt)
+            # Moved over the live file, never deleted first: the old code
+            # unlinked the target before it had a replacement — and a failure
+            # there (a full disk, an unreadable snapshot, an interrupt)
             # destroyed the reader's history with nothing to put back.
-            staged_chat = target_chat.with_name(
-                f"{target_chat.name}.restoring-{time.strftime('%Y%m%d-%H%M%S')}")
-            staged_chat.unlink(missing_ok=True)
+            # Published through `home.write_private`, judged again now, after
+            # the index's copy: the folder opened as a descriptor and judged
+            # where it is, a fresh file made in it, its place checked again
+            # right before the rename, and the sidecars removed through it. A
+            # folder swapped for a link while the index was copied is refused
+            # there, never written through.
+            snapshot = chat_db_snapshot(source_chat)
             try:
-                copy_chat_db(source_chat, staged_chat)
-                os.replace(staged_chat, target_chat)
-            except BaseException:
-                staged_chat.unlink(missing_ok=True)
-                raise
-            for suffix in ("-wal", "-shm"):
-                # The replaced database's journal, which would otherwise be
-                # read as this one's.
-                Path(str(target_chat) + suffix).unlink(missing_ok=True)
+                write_private(target_chat, snapshot, "chat", replace_link=True,
+                              also_remove=(f"{target_chat.name}-wal",
+                                           f"{target_chat.name}-shm"))
+            except RuntimeError as error:
+                raise BackupError(f"{error} The index was restored; the chat database "
+                                  f"was not.") from None
             report.append(f"chat database restored to {shown_path(target_chat, 'chat')}")
 
 
