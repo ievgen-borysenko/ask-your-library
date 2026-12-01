@@ -54,7 +54,7 @@ import lancedb
 
 from ..chat_db import SCHEMA_VERSION as CHAT_SCHEMA_VERSION
 from ..config import refuse_index_in_work_tree
-from ..home import HIDDEN, WorkTreeRefusal, refuse_in_work_tree, screened
+from ..home import HIDDEN, WorkTreeRefusal, refuse_in_work_tree, screened, shown_path
 from ..index_meta import (CARD_CHUNKER_VERSION, CHUNKER_VERSION, META_TABLE,
                           SCHEMA_VERSION)
 from ..paths import redact_paths
@@ -170,8 +170,11 @@ def _refuse_symlinks(root: Path, what: str) -> None:
         return
     named = ", ".join(str(link) for link in found[:3])
     more = f", and {len(found) - 3} more" if len(found) > 3 else ""
+    named = screened(named, "(their names are not shown: they hold the value of a protected "
+                     "setting)", named, kind="index")
     raise BackupError(
-        f"refusing to {what} {root}: it contains symlink(s) — {named}{more}. A copy would "
+        f"refusing to {what} {shown_path(root)}: it contains symlink(s) — {named}{more}. "
+        f"A copy would "
         f"follow them and write whatever they point at, while the manifest's digests skip "
         f"them, so the backup would not be the directory it claims to be. LanceDB writes no "
         f"symlinks; remove them (or copy the real files in) and try again.")
@@ -256,7 +259,7 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     sitting where somebody will one day reach for it."""
     db_path = Path(db_path)
     if not db_path.exists():
-        raise BackupError(f"no index at {db_path} — nothing to back up")
+        raise BackupError(f"no index at {shown_path(db_path)} — nothing to back up")
     dest = Path(dest)
     # A destination inside the index is a copy of a directory into itself:
     # `copytree` would race its own output, and at best the backup would
@@ -265,7 +268,8 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     resolved_dest, resolved_db = dest.resolve(), db_path.resolve()
     if resolved_dest == resolved_db or resolved_dest.is_relative_to(resolved_db):
         raise BackupError(
-            f"refusing to back up {db_path} into {dest}: that is inside the index itself, so the "
+            f"refusing to back up {shown_path(db_path)} into {shown_path(dest, 'backup')}: "
+            f"that is inside the index itself, so the "
             f"copy would contain the copy. Name a directory outside it.")
     # A backup is the index, copied: the same text, and the same rule about
     # where it may be written (ADR-032). Checked before anything is created.
@@ -273,7 +277,8 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     stamp = now or time.strftime("%Y%m%d-%H%M%S")
     target = dest / stamp
     if target.exists():
-        raise BackupError(f"{target} already exists — give --backup another directory, or "
+        raise BackupError(f"{shown_path(target, 'backup')} already exists — give --backup "
+                          f"another directory, or "
                           f"wait a second and run it again")
     chat_db = Path(chat_db) if chat_db is not None else default_chat_db()
     if chat_db.is_file():
@@ -306,7 +311,8 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
                 copied_chat, chat_error = False, f"{type(error).__name__}: {error}"
                 (target / CHAT_DB_NAME).unlink(missing_ok=True)
                 log.warning("%s could not be read as a SQLite database (%s); "
-                            "the index was backed up without it", chat_db, chat_error)
+                            "the index was backed up without it", shown_path(chat_db, "chat"),
+                            _shown_error(chat_error))
 
             entries = [{"path": str(relative), "bytes": (target / relative).stat().st_size,
                         "sha256": _sha256(target / relative)}
@@ -356,11 +362,12 @@ def read_manifest(backup_dir: Path) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise BackupError(f"{path} is not there — {backup_dir} is not a backup taken by "
+        raise BackupError(f"{shown_path(path, 'backup')} is not there — "
+                          f"{shown_path(backup_dir, 'backup')} is not a backup taken by "
                           f"`ayl backup` (each backup is one timestamped directory "
                           f"inside the one you named)") from None
     except ValueError as error:
-        raise BackupError(f"{path} is not readable JSON ({error})") from None
+        raise BackupError(f"{shown_path(path, 'backup')} is not readable JSON ({error})") from None
 
 
 def verify(backup_dir: Path) -> list[str]:
@@ -433,13 +440,15 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
         shown = "\n  ".join(problems[:5])
         more = f"\n  ... and {len(problems) - 5} more" if len(problems) > 5 else ""
         raise BackupError(
-            f"refusing to restore {backup_dir}: it does not match its own manifest, so it is "
+            f"refusing to restore {shown_path(backup_dir, 'backup')}: it does not match its own "
+            f"manifest, so it is "
             f"not the index that was backed up:\n  {shown}{more}\n"
             f"Nothing was touched. Use another backup.")
 
     source_index = backup_dir / INDEX_DIR
     if not source_index.is_dir():
-        raise BackupError(f"refusing to restore {backup_dir}: it holds no {INDEX_DIR}/ directory")
+        raise BackupError(f"refusing to restore {shown_path(backup_dir, 'backup')}: it holds no "
+                          f"{INDEX_DIR}/ directory")
     # Both targets, before anything is moved aside or written (ADR-032): the
     # index a restore writes, and the chat database when it will write one.
     try:
@@ -494,10 +503,11 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
             db_path, target, kind="index"))
     if existing and not force:
         raise BackupError(
-            f"refusing to restore over {db_path}: an index is already there "
+            f"refusing to restore over {shown_path(db_path)}: an index is already there "
             f"({_describe_live(db_path)}). Point --db somewhere else, or pass --force to move "
             f"the current one aside (it is kept, not deleted) and put the backup in its place.")
-    report = [f"backup {backup_dir} verified: {len(manifest.get('files', []))} file(s), "
+    report = [f"backup {shown_path(backup_dir, 'backup')} verified: "
+              f"{len(manifest.get('files', []))} file(s), "
               f"digest {str(manifest.get('digest'))[:16]}",
               f"taken {manifest.get('created')} by ask-your-library {manifest.get('code_version')}"]
 
@@ -538,12 +548,14 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
             raise
 
         if aside is not None:
-            report.append(f"the index that was there is kept at {aside} — delete it yourself "
+            report.append(f"the index that was there is kept at {shown_path(aside)} — delete "
+                          f"it yourself "
                           f"once you are satisfied with the restore")
         if target_dir != db_path:
-            report.append(f"{db_path} is a link to {target_dir}: the link is untouched and "
+            report.append(f"{shown_path(db_path)} is a link to {shown_path(target_dir)}: the "
+                          f"link is untouched and "
                           f"still points at the restored index")
-        report.append(f"index restored to {db_path}")
+        report.append(f"index restored to {shown_path(db_path)}")
 
         _restore_chat_db(backup_dir, target_chat, writes_chat, force, report)
     return report
@@ -560,7 +572,8 @@ def _restore_chat_db(backup_dir: Path, target_chat: Path | None, writes: bool, f
     source_chat = backup_dir / CHAT_DB_NAME
     if target_chat is not None and source_chat.is_file():
         if not writes or (target_chat.exists() and not force):
-            report.append(f"chat database NOT restored: {target_chat} already exists "
+            report.append(f"chat database NOT restored: {shown_path(target_chat, 'chat')} "
+                          f"already exists "
                           f"(--force replaces it)")
         else:
             target_chat.parent.mkdir(parents=True, exist_ok=True)
@@ -586,7 +599,7 @@ def _restore_chat_db(backup_dir: Path, target_chat: Path | None, writes: bool, f
                 # The replaced database's journal, which would otherwise be
                 # read as this one's.
                 Path(str(target_chat) + suffix).unlink(missing_ok=True)
-            report.append(f"chat database restored to {target_chat}")
+            report.append(f"chat database restored to {shown_path(target_chat, 'chat')}")
 
 
 def _describe_live(db_path: Path) -> str:
@@ -597,9 +610,16 @@ def _describe_live(db_path: Path) -> str:
     return f"{len(names)} table(s): {', '.join(names) or 'none'}"
 
 
+def _shown_error(text: str) -> str:
+    """SQLite's error about the chat database, which may carry its path:
+    judged whole by the rule of `home.shown_path`."""
+    return screened(text, "its error is not shown: it holds the value of a protected setting",
+                    text, kind="chat")
+
+
 def manifest_lines(target: Path, manifest: dict) -> list[str]:
     """The backup report: what was copied, and what it holds."""
-    lines = [f"backup written to {target}",
+    lines = [f"backup written to {shown_path(target, 'backup')}",
              f"  {len(manifest['files'])} file(s), digest {manifest['digest'][:16]}"]
     for name, count in sorted(manifest["tables"].items()):
         lines.append(f"  {name}: {count} rows")
@@ -610,9 +630,9 @@ def manifest_lines(target: Path, manifest: dict) -> list[str]:
                      f"row schema {row.get('schema_version')}")
     if manifest.get("chat_db_error"):
         lines.append(f"  chat database NOT copied: it could not be read as a SQLite database "
-                     f"({manifest['chat_db_error']})")
+                     f"({_shown_error(manifest['chat_db_error'])})")
     elif manifest["source"].get("chat_db"):
-        lines.append(f"  chat database from {manifest['source']['chat_db']} "
+        lines.append(f"  chat database from {shown_path(manifest['source']['chat_db'], 'chat')} "
                      f"(one consistent snapshot, through SQLite's own backup)")
     else:
         lines.append("  no chat database found (the web UI has not been used, or it keeps "

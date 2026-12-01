@@ -1870,6 +1870,59 @@ def test_the_licence_check_counts_a_folder_it_cannot_search_as_this_repository(l
     assert not home.in_repository(tmp_path / "open" / "card.md", main)
 
 
+def test_ayl_backup_and_ayl_restore_never_print_a_protected_value_in_a_path(
+        built, tmp_path, capsys, canary):  # noqa: F811
+    """Found by the re-review: the backup's and the restore's report lines and
+    refusals printed the index, the backup directory and the chat database
+    as they were. Each now names them through `home.shown_path`: a backup and
+    a restore that succeed, a restore over an index kept aside, a chat
+    database left alone, and three refusals."""
+    from ask_your_library.ingest import lock as lock_module
+
+    chat = chat_db(tmp_path / f"c-{canary}")
+    backups = tmp_path / f"backups-{canary}"
+    index = tmp_path / f"lib-{canary}" / "index"
+    restored_chat = tmp_path / f"r-{canary}" / "chat.db"
+    assert ayl.main(["backup", str(backups), "--db", str(tmp_path / "db"),
+                     "--chat-db", str(chat)]) == 0
+    taken = next(backups.iterdir())
+    restore_into = ["restore", str(taken), "--db", str(index), "--chat-db", str(restored_chat)]
+    assert ayl.main(restore_into) == 0
+    assert ayl.main([*restore_into, "--force"]) == 0
+    assert ayl.main(["restore", str(taken), "--db", str(tmp_path / f"lib2-{canary}" / "index"),
+                     "--chat-db", str(restored_chat)]) == 0
+    assert ayl.main(restore_into) == 1
+    assert ayl.main(["restore", str(tmp_path / f"nothing-{canary}"), "--db", str(index)]) == 1
+    assert ayl.main(["backup", str(backups), "--db", str(tmp_path / f"none-{canary}")]) == 1
+    busy = lock_module.busy_message(index, {"pid": 7, "host": "elsewhere",
+                                            "command": f"ayl add {tmp_path / f'books-{canary}'}"},
+                                    "back up")
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
+    assert canary not in said and canary not in busy and home.HIDDEN in busy
+    for line in ("backup written to", "chat database from", "index restored to", "is kept at",
+                 "chat database restored to", "chat database NOT restored:",
+                 "refusing to restore over", "no index at"):
+        assert f"{line} {home.NOT_SHOWN}" in said, line
+    assert f"backup {home.NOT_SHOWN} verified" in said
+    assert f"{home.NOT_SHOWN} is not there" in said
+
+
+def test_ayl_backup_and_ayl_restore_name_their_paths_without_a_protected_value(
+        built, tmp_path, capsys):  # noqa: F811
+    """The other half: with no protected value in them the paths read as
+    they did."""
+    backups, index = tmp_path / "backups", tmp_path / "lib" / "index"
+    assert ayl.main(["backup", str(backups), "--db", str(tmp_path / "db")]) == 0
+    taken = next(backups.iterdir())
+    assert ayl.main(["restore", str(taken), "--db", str(index)]) == 0
+    assert ayl.main(["restore", str(taken), "--db", str(index)]) == 1
+    said = "".join(capsys.readouterr())
+    assert f"backup written to {taken}" in said and f"backup {taken} verified" in said
+    assert f"index restored to {index}" in said and f"refusing to restore over {index}" in said
+    assert home.NOT_SHOWN not in said
+
+
 def _load_shelf():
     """The script, loaded the way tests/test_tech_shelf.py loads it."""
     import importlib.util

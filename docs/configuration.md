@@ -41,7 +41,8 @@ The same rule names a configuration file that cannot be read by its role (`$AYL_
 `the project's .env`) when its path holds such a value, and a refusal of a path inside a git work
 tree, or the line `AYL_ALLOW_WORK_TREE=1` prints, by the kind of file and its setting alone when the
 path, `AYL_HOME` or that setting holds one. The lines of `ayl doctor`, `ayl books`, `ayl init`, `ayl
-add` and `--help` that name an index or a configuration file say
+add`, `ayl backup`, `ayl restore` and `--help` that name an index, a backup, a chat database or a
+configuration file say
 `(path not shown: it holds the value of a protected setting)` in place of such a path, which a
 copied command then fails to parse. The cost is accepted: a one- to
 three-character credential turns up in many lines by chance — a letter of a folder's name, a digit

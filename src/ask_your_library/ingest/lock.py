@@ -133,7 +133,13 @@ def busy_message(db_path: Path | str, info: dict, doing: str) -> str:
         # the share's to implement, and some do not.
         line += (f" It is held from {host}, so {lock_path(db_path)} is on a shared volume; "
                  f"whether that volume enforces this lock at all is the volume's own business.")
-    return line
+    # Judged whole: the index's path, and the holder's command, which names
+    # the folder `ayl add` was given (`home.screened`'s rule). Imported here,
+    # so taking a lock loads no configuration; only a refusal does.
+    from ..home import HIDDEN, screened
+    return screened(line, f"refusing to {doing} the index ({HIDDEN}): an ingest is writing it. "
+                    f"Wait for it to finish; the lock is released the moment that process "
+                    f"ends.", db_path, line, kind="index")
 
 
 def _payload(command: str) -> bytes:
