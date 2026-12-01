@@ -36,7 +36,9 @@ model saw them, a per-run log by design) and `.env` (secrets; a backup is a seco
 reader's books, and a restore writes an index and a chat database: the backup
 destination, the restored index and the restored chat database are each refused
 inside a git work tree unless `AYL_ALLOW_WORK_TREE=1` (`home.refuse_in_work_tree`,
-ADR-032), before anything is created, moved or written.
+ADR-032), before anything is created, moved or written. The chat database is
+judged when the restore will write it: one already at the target without
+`--force` is left alone, so it is no sink, and the index is restored.
 """
 import contextlib
 import hashlib
@@ -439,15 +441,24 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
     if not source_index.is_dir():
         raise BackupError(f"refusing to restore {backup_dir}: it holds no {INDEX_DIR}/ directory")
     # Both targets, before anything is moved aside or written (ADR-032): the
-    # index a restore writes, and the chat database when the backup holds one.
+    # index a restore writes, and the chat database when it will write one.
     try:
         # The index's own check: a `~` it was named with is judged both ways
         # it is opened, literally by the moves below and expanded by LanceDB.
         refuse_index_in_work_tree(db_path)
     except WorkTreeRefusal as error:
         raise BackupError(str(error)) from None
+    # Whether the chat database will be written is decided here, once, before
+    # anything is staged, and `_restore_chat_db` keeps to it: without --force a
+    # chat.db already at the target is left alone (the index is still
+    # restored), and a target that is left alone is no sink to judge — a
+    # refusal there would block the index's recovery over a file this command
+    # never touches.
+    target_chat = None
     if (backup_dir / CHAT_DB_NAME).is_file():
         target_chat = Path(chat_db) if chat_db is not None else default_chat_db()
+    writes_chat = target_chat is not None and (force or not target_chat.exists())
+    if writes_chat:
         # Where the copy is staged and `os.replace` publishes it: the folder
         # that holds the name, resolved — a symlink AT the name is replaced,
         # not followed, so the folder is where the file lands. The name itself
@@ -531,17 +542,21 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
                           f"still points at the restored index")
         report.append(f"index restored to {db_path}")
 
-        _restore_chat_db(backup_dir, chat_db, force, report)
+        _restore_chat_db(backup_dir, target_chat, writes_chat, force, report)
     return report
 
 
-def _restore_chat_db(backup_dir: Path, chat_db: Path | None, force: bool,
+def _restore_chat_db(backup_dir: Path, target_chat: Path | None, writes: bool, force: bool,
                      report: list[str]) -> None:
-    """The chat database half of a restore, inside the caller's lock."""
+    """The chat database half of a restore, inside the caller's lock.
+    `target_chat` and `writes` are the caller's plan, made and judged before
+    anything was staged (None: the backup holds no chat database): a chat
+    database that was not to be written is not written, whatever has changed
+    since; one that was, and has appeared since without --force, is left
+    alone too."""
     source_chat = backup_dir / CHAT_DB_NAME
-    if source_chat.is_file():
-        target_chat = Path(chat_db) if chat_db is not None else default_chat_db()
-        if target_chat.exists() and not force:
+    if target_chat is not None and source_chat.is_file():
+        if not writes or (target_chat.exists() and not force):
             report.append(f"chat database NOT restored: {target_chat} already exists "
                           f"(--force replaces it)")
         else:

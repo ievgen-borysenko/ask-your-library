@@ -73,8 +73,6 @@ the usage snapshot, the wall clock, and the failure if there was one). No caller
 reads the graph's state; the harness is a consumer of this runner like the CLI
 and the web UI, not a second execution path (ADR-009, amended 16.09.2026).
 """
-import os
-import stat
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -83,6 +81,7 @@ from typing import Callable
 
 from langgraph.types import Command
 
+from .home import create_scratchpad, forget_scratchpad
 from .i18n import t
 from .llm import pause_deadline, reset_usage, usage_snapshot
 from .dataflow import failure_text
@@ -313,20 +312,21 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
     `scratchpad_name` names the scratchpad inside `scratch_dir` instead of the
     generated one — for a caller that keeps one file per question id and
     re-runs it (the eval harness); it is then truncated, not refused."""
-    scratch_dir.mkdir(parents=True, exist_ok=True)
     # Timestamp for humans browsing the dir, uuid so concurrent runs never share
     # a file (validate would otherwise confirm quotes against another run's text).
-    scratchpad = scratch_dir / (scratchpad_name
-                                or f"run-{int(time.time())}-{uuid.uuid4().hex[:8]}.md")
-    # 0600 from the first byte rather than touch() + chmod: the file holds the
-    # retrieved passages as the model saw them, and the umask would otherwise
-    # make it world-readable for the length of the run. O_EXCL turns the
-    # (already unlikely) name collision into an error instead of an append to
-    # another run's evidence; a caller that chose the name means to reuse it,
-    # so that one is truncated instead.
-    reuse = os.O_TRUNC if scratchpad_name else os.O_EXCL
-    os.close(os.open(scratchpad, os.O_WRONLY | os.O_CREAT | reuse,
-                     stat.S_IRUSR | stat.S_IWUSR))
+    # Created by `home.create_scratchpad`, for every question of the CLI and of
+    # the web chat alike: the folder is refused inside a git work tree here,
+    # not only where the command started — it may have been swapped for a link
+    # into a checkout since — and the nodes append to this very file only
+    # (`home.append_scratchpad`). 0600 from the first byte rather than touch()
+    # + chmod: the file holds the retrieved passages as the model saw them, and
+    # the umask would otherwise make it world-readable for the length of the
+    # run. O_EXCL turns the (already unlikely) name collision into an error
+    # instead of an append to another run's evidence; a caller that chose the
+    # name means to reuse it, so that one is truncated instead.
+    scratchpad = create_scratchpad(scratch_dir, scratchpad_name
+                                   or f"run-{int(time.time())}-{uuid.uuid4().hex[:8]}.md",
+                                   truncate=bool(scratchpad_name))
 
     reset_usage(deadline_s)     # metrics and the deadline clock are per question
     started = time.monotonic()
@@ -393,5 +393,7 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
             # an unguarded emission in a `finally` does. It is recorded on the
             # result instead, beside whatever really happened to the run.
             metrics_failure = _failure(error)
+        # No node of this question writes to its scratchpad any more.
+        forget_scratchpad(scratchpad)
     return _result(question, final_state, usage, seconds, scratchpad, clarify_asked,
                    failure, metrics_failure)

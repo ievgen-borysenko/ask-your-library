@@ -255,10 +255,91 @@ def scratch_dir() -> Path:
     happened to be. One function for the CLI and for the server `ayl ui`
     starts (`ui.launcher` hands its answer to the child), so the two cannot
     disagree. Read when called: nothing is created and nothing is checked
-    here — a command checks it (`refuse_in_work_tree(..., "scratch")`) where
-    it is about to write the first scratchpad."""
+    here — a command checks it (`refuse_in_work_tree(..., "scratch")`) before
+    its first question, and every scratchpad is judged where it lands, when
+    it is created and at each append (`create_scratchpad`,
+    `append_scratchpad`)."""
     named = os.environ.get("ASK_SCRATCH_DIR", "").strip()
     return Path(named).expanduser().resolve() if named else ayl_home() / "scratch"
+
+
+# The scratchpads this process created (`create_scratchpad`), by path: the
+# device and inode of each file, so an append lands on that file or nowhere.
+_scratchpads: dict[str, tuple[int, int]] = {}
+
+
+def create_scratchpad(folder: Path, name: str, truncate: bool = False) -> Path:
+    """The scratchpad of one question, created in `folder` and judged where it
+    lands — on every call, because a command judges its scratch folder once,
+    before its first question (`ayl ask`), or at its launch (the web chat),
+    and the folder can be swapped for a link into a checkout between two
+    questions, which every later question's passages would follow.
+
+    The folder is refused inside a git work tree (`refuse_in_work_tree`, kind
+    "scratch"), created, opened, and judged again on the path its descriptor
+    holds; the file is created through that descriptor and never through a
+    link at its name (O_NOFOLLOW), 0600 from the first byte, with O_EXCL — or
+    truncated, for a caller that reuses a name it chose (`truncate`). Its
+    device and inode are kept, so `append_scratchpad` writes to this file
+    only. `forget_scratchpad` drops them when the question is over."""
+    folder = Path(folder)
+    refuse_in_work_tree(folder, "scratch")
+    folder.mkdir(parents=True, exist_ok=True)
+    directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        refuse_in_work_tree(_held_path(directory) or folder, "scratch")
+        flags = (os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                 | (os.O_TRUNC if truncate else os.O_EXCL))
+        handle = os.open(name, flags, 0o600, dir_fd=directory)
+        try:
+            made = os.fstat(handle)
+        finally:
+            os.close(handle)
+    finally:
+        os.close(directory)
+    path = folder / name
+    _scratchpads[str(path)] = (made.st_dev, made.st_ino)
+    return path
+
+
+def forget_scratchpad(path: Path) -> None:
+    """Drop what `create_scratchpad` kept about `path`: its question is over."""
+    _scratchpads.pop(str(path), None)
+
+
+def append_scratchpad(path: str | Path, text: str) -> None:
+    """Append `text` to a scratchpad, judged at each write where it lands:
+    opened through no link at its name (O_NOFOLLOW), never created in place of
+    a file that went, written only when it is the very file
+    `create_scratchpad` made (its device and inode), and refused when the
+    path its descriptor holds is inside a git work tree (`refuse_in_work_tree`,
+    override and all). A scratch folder swapped for a link into a checkout in
+    the middle of a question leaves the rest of its passages nowhere rather
+    than there; the caller (`nodes._best_effort`) says so once and the run
+    goes on.
+
+    A path no question of this process created — a node called on its own,
+    as the unit tests call them — has no file to hold to: it is created on
+    its first append, through no link, and judged the same way."""
+    path = Path(path)
+    known = _scratchpads.get(str(path))
+    if known is None:
+        refuse_in_work_tree(path.parent, "scratch")
+    flags = (os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+             | (0 if known is not None else os.O_CREAT))
+    handle = os.open(path, flags, 0o600)
+    try:
+        opened = os.fstat(handle)
+        if known is not None and (opened.st_dev, opened.st_ino) != known:
+            raise OSError(f"{path} is no longer the scratchpad this question created; "
+                          f"nothing was written")
+        refuse_in_work_tree(_held_path(handle) or path, "scratch")
+        with os.fdopen(handle, "a", encoding="utf-8", errors="replace") as out:
+            handle = None
+            out.write(text)
+    finally:
+        if handle is not None:
+            os.close(handle)
 
 
 def private_file(path: Path, kind: str | None = None) -> Path:

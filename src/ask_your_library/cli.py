@@ -45,7 +45,8 @@ EXIT_WORDS = {"exit", "quit", "q", "вихід"}
 # (`home.scratch_dir`), and never a `.scratch/` in whatever directory the
 # command was typed in. Resolving it creates and checks nothing, so `--help`
 # stays clean; `main` refuses it inside a git work tree before the first
-# question is run (ADR-032).
+# question is run (ADR-032), and every question's scratchpad is judged again
+# where it lands (`home.create_scratchpad`, through the runner).
 SCRATCH_DIR = scratch_dir()
 
 # Session totals live in the interface: the metrics event is always about one
@@ -310,7 +311,9 @@ def main(argv: list[str] | None = None, prog: str = "ask-library") -> None:
     # The scratchpad of every question holds the passages it retrieved, word for
     # word: refused inside a git work tree before the first one is written,
     # like every other place the reader's text goes (ADR-032), in the same
-    # block and with the same status as a problem of the preflight.
+    # block and with the same status as a problem of the preflight. Checked
+    # here once, before the graph is built; the runner judges each question's
+    # scratchpad again where it lands, since the folder can change in between.
     try:
         refuse_in_work_tree(SCRATCH_DIR, "scratch")
     except WorkTreeRefusal as error:

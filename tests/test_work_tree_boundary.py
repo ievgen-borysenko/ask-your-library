@@ -606,6 +606,43 @@ def test_a_restore_onto_a_chat_link_in_a_work_tree_is_refused_and_touches_nothin
     assert chat_rows(live) == ["the live history"]
 
 
+@pytest.mark.parametrize("through", ["restore", "ayl restore"])
+def test_an_existing_chat_db_in_a_work_tree_left_alone_does_not_block_the_index(
+        built, tmp_path, capsys, through):  # noqa: F811
+    """Found by the merge gate: without --force a chat database already at the
+    target is left alone and the index is restored — and the restore refused
+    over that file before restoring the index, inside a work tree, though it
+    would never write it. Whether the chat database will be written is now
+    decided before anything is staged, and only a write is judged."""
+    taken = backup(tmp_path / "db", tmp_path / "backups",
+                   chat_db=chat_db(tmp_path, rows=("from the backup",)))
+    repo = work_tree(tmp_path / "notes")
+    live = chat_db(repo, rows=("the live history",))
+    if through == "restore":
+        report = restore(taken, tmp_path / "restored", chat_db=live)
+        assert f"chat database NOT restored: {live} already exists (--force replaces it)" in report
+    else:
+        assert ayl.main(["restore", str(taken), "--db", str(tmp_path / "restored"),
+                         "--chat-db", str(live)]) == 0
+        assert "chat database NOT restored" in capsys.readouterr().out
+    assert (tmp_path / "restored" / "transcripts_ollama.lance").is_dir()
+    assert chat_rows(live) == ["the live history"]
+
+
+def test_an_existing_chat_db_in_a_work_tree_is_still_refused_when_force_would_write_it(
+        built, tmp_path):  # noqa: F811
+    """The other half: with --force the restore would replace that chat
+    database, so it is judged, and refused before the index is written."""
+    taken = backup(tmp_path / "db", tmp_path / "backups",
+                   chat_db=chat_db(tmp_path, rows=("from the backup",)))
+    repo = work_tree(tmp_path / "notes")
+    live = chat_db(repo, rows=("the live history",))
+    with pytest.raises(BackupError, match="inside the git work tree"):
+        restore(taken, tmp_path / "restored", chat_db=live, force=True)
+    assert not (tmp_path / "restored").exists(), "refused before the index was written"
+    assert chat_rows(live) == ["the live history"]
+
+
 def test_a_backup_without_a_chat_db_does_not_judge_the_chat_target(built, tmp_path,  # noqa: F811
                                                                    monkeypatch):
     """Nothing is written to the chat database's place when the backup holds
@@ -743,6 +780,120 @@ def test_scratch_passes_with_the_override(tmp_path, monkeypatch, capsys, a_cli_t
     assert cli.main([]) is None
     assert a_cli_that_would_run == ["graph"]
     assert capsys.readouterr().err.count(NOTE + "the scratchpads at") == 1
+
+
+class ScratchGraph:
+    """A graph whose one node logs a passage to the question's scratchpad the
+    way `observe` does (`nodes._log_observed`), after `before_write` — the
+    moment a test swaps the folder — and once more after `between`."""
+    checkpointer = None
+
+    def __init__(self, before_write=None, between=None):
+        self.before_write, self.between = before_write, between
+
+    def log(self, run_input, words):
+        from ask_your_library import nodes
+        nodes._log_observed({"scratchpad_path": run_input["scratchpad_path"], "steps_taken": 1},
+                            kept=[{"hit_id": "s1h1", "book": "B", "section": "S",
+                                   "quote": words, "why": "w"}])
+
+    def stream(self, run_input, config):
+        if self.before_write:
+            self.before_write()
+        self.log(run_input, "the first passage")
+        if self.between:
+            self.between()
+        self.log(run_input, "the second passage")
+        yield {"synthesize": {"answer": "the answer"}}
+
+    def get_state(self, config):
+        return type("S", (), {"values": {"answer": "the answer", "steps_taken": 1,
+                                         "stop_reason": "enough"}})()
+
+
+def files_in(folder: Path) -> dict[str, str]:
+    return {str(path.relative_to(folder)): path.read_text(encoding="utf-8")
+            for path in sorted(folder.rglob("*")) if path.is_file() and ".git" not in path.parts}
+
+
+def test_a_scratch_folder_swapped_for_a_link_between_two_questions_is_refused(
+        tmp_path, monkeypatch, capsys):
+    """Found by the merge gate: `ayl ask` judged its scratch folder once,
+    before the interactive loop. Swapped for a link into a checkout at the
+    prompt, the next question's passages went there. Every question's
+    scratchpad is now created through `home.create_scratchpad`, which judges
+    the folder where it lands, so the second question is refused, and the
+    web chat, which runs its questions through the same runner, with it."""
+    repo = work_tree(tmp_path / "notes")
+    (repo / "pads").mkdir()
+    scratch = tmp_path / "scratch"
+    monkeypatch.setattr(cli, "SCRATCH_DIR", scratch)
+    monkeypatch.setattr(cli, "check_environment", lambda: preflight.PreflightResult([]))
+    monkeypatch.setattr(cli, "build_graph", lambda: ScratchGraph())
+    monkeypatch.setattr(cli, "print_event", lambda name, update: None)
+
+    def swap():
+        scratch.rename(tmp_path / "scratch-aside")
+        scratch.symlink_to(repo / "pads", target_is_directory=True)
+    answers = iter(["the first question", "the second question"])
+
+    def ask(_prompt):
+        try:
+            question = next(answers)
+        except StopIteration:
+            raise EOFError from None
+        if question == "the second question":
+            swap()
+        return question
+    monkeypatch.setattr("builtins.input", ask)
+    cli.main([])
+    # The run's failure line, as the CLI prints any failed question.
+    assert "the scratchpads would land in a checkout" in capsys.readouterr().err
+    assert files_in(repo) == {}, "nothing of the second question reached the checkout"
+    first = files_in(tmp_path / "scratch-aside")
+    assert len(first) == 1 and "the second passage" in next(iter(first.values()))
+
+
+@pytest.mark.parametrize("swap", ["a link to a checkout folder", "the folder moved into one"])
+def test_a_scratch_folder_swapped_in_the_middle_of_a_question_gets_none_of_the_rest(
+        tmp_path, caplog, swap):
+    """Found by the merge gate, the other half: the nodes opened the
+    scratchpad by its path at each append, so a folder swapped in the middle
+    of a question carried the rest of its passages along. An append now
+    writes to the file the question created or to nothing (`home.
+    append_scratchpad`): a file of the same name behind a link is another
+    file, and the same file moved into a checkout lands inside a work tree.
+    The run goes on, with one warning; the checkout holds nothing new."""
+    from ask_your_library import nodes, runner
+    nodes._LOG_FAILED.clear()
+    repo = work_tree(tmp_path / "notes")
+    scratch = tmp_path / "scratch"
+    created = []
+
+    def remember():
+        created.extend(scratch.iterdir())
+
+    def move():
+        name = created[0].name
+        if swap == "a link to a checkout folder":
+            (repo / "pads").mkdir()
+            (repo / "pads" / name).write_text("as committed\n", encoding="utf-8")
+            scratch.rename(tmp_path / "scratch-aside")
+            scratch.symlink_to(repo / "pads", target_is_directory=True)
+        else:
+            scratch.rename(repo / "pads")
+            scratch.symlink_to(repo / "pads", target_is_directory=True)
+    with caplog.at_level("WARNING", logger=nodes.__name__):
+        result = runner.run_question(ScratchGraph(before_write=remember, between=move), "q", [],
+                                     scratch, lambda n, u: None, lambda question: "")
+    assert result.ok and result.answer == "the answer"
+    assert [r for r in caplog.records if "scratchpad log not written" in r.getMessage()]
+    in_repo = files_in(repo)
+    assert not any("the second passage" in text for text in in_repo.values())
+    if swap == "a link to a checkout folder":
+        assert in_repo == {f"pads/{created[0].name}": "as committed\n"}
+        aside = files_in(tmp_path / "scratch-aside")
+        assert "the first passage" in next(iter(aside.values()))
 
 
 def test_scratch_of_the_web_chat_inside_a_work_tree_is_refused_before_anything_is_written(

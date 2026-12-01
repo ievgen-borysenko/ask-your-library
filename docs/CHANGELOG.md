@@ -9,10 +9,14 @@
   were refused inside a repository; a path the reader named was obeyed. Since 0.5.0 the index is the
   reader's own books, so the refusal now follows that text: the index under every rule that chooses
   it (`LIBRARY_DB_PATH`, the old `data/lancedb`, the default, `--db`), the scratchpads (`ayl ask`
-  before its first question, the web chat at its start), the web chat's database and auth secret
-  (`ayl ui`, and `app.py` started directly, before anything is written; a checkout's old
-  `.chainlit/chat.db` included), a backup's destination, and a restore's index and chat database
-  targets, each before anything is created or moved. Read commands are refused too: `ayl ask`,
+  before its first question and the web chat at its start, then each question's scratchpad where
+  it lands, when it is created and at every append, which writes to that one file or nowhere), the
+  web chat's database and auth secret (`ayl ui`, and `app.py` started directly, before anything is
+  written; a checkout's old `.chainlit/chat.db` included), a backup's destination, a restore's
+  index, and its chat database when the restore will write one (one already there without
+  `--force` is left alone and does not stop the index), each before anything is created or moved,
+  and each file the demo build writes into a cache named with `--cache-dir`, where it lands, so a
+  link left at a file's name is not written through. Read commands are refused too: `ayl ask`,
   `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared check
   (`home.refuse_in_work_tree`) does it everywhere; the refusal names the variable that moves that
   one kind of file (`LIBRARY_DB_PATH`, `ASK_SCRATCH_DIR`, `AYL_CHAINLIT_DIR`) and the one override,
