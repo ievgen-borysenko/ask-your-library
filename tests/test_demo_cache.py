@@ -475,6 +475,24 @@ def test_a_transcript_whose_folder_is_in_a_work_tree_is_refused_before_whisper_s
     assert [path.name for path in (repo / "item").iterdir()] == ["ch01.mp3"]
 
 
+def test_a_temp_folder_inside_a_work_tree_gets_no_staging_folder(audio_cache, tmp_path,
+                                                                 monkeypatch):
+    """Found in review: the staging folder was made with `mkdtemp` before it
+    was judged, so with TMPDIR inside a work tree an empty `ayl-transcribe-*`
+    folder was left there when the check refused it. The temp folder is now
+    judged before anything is made in it: refused, with nothing made there
+    and the transcriber never started."""
+    repo, _ = _checkout_file(tmp_path)
+    (repo / "tmp").mkdir()
+    monkeypatch.setattr(demo.tempfile, "tempdir", str(repo / "tmp"))
+    monkeypatch.setattr(demo.subprocess, "run",
+                        lambda *a, **k: pytest.fail("the transcriber was started"))
+    with pytest.raises(SystemExit) as refused:
+        demo.transcribe(audio_cache / "ch01.mp3", audio_cache / "ch01.txt")
+    assert "a file of the demo cache is not written into a checkout" in str(refused.value.code)
+    assert list((repo / "tmp").iterdir()) == []
+
+
 def test_refetch_moves_a_raw_file_linked_into_a_checkout_without_touching_its_target(
         isolated, tmp_path):
     """Found by the merge gate: `--refetch` judged where the raw file's link

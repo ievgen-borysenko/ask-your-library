@@ -508,9 +508,20 @@ def transcribe(mp3: Path, out_txt: Path) -> None:
     one moved into a checkout while the child ran is emptied and removed
     where it went, and a link left at its old name is removed (the link, not
     what it points to). `out_txt`'s folder is judged before the child
-    starts."""
+    starts, and so is the system's temp folder before the staging folder is
+    made in it: a TMPDIR inside a work tree gets no folder at all, and one
+    made and then refused is removed."""
     cache_output(out_txt.parent)
-    staging = cache_output(Path(tempfile.mkdtemp(prefix="ayl-transcribe-")))
+    cache_output(Path(tempfile.gettempdir()))
+    staging = Path(tempfile.mkdtemp(prefix="ayl-transcribe-"))
+    try:
+        cache_output(staging)
+    except BaseException:
+        try:
+            os.rmdir(staging)
+        except OSError:
+            pass
+        raise
     held = os.open(staging, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                    | getattr(os, "O_NOFOLLOW", 0))
     try:
