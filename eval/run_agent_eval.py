@@ -105,8 +105,10 @@ def not_a_demo_run() -> str | None:
     - the index (`config.DB_PATH`) holds no book that is not the demo
       corpus's, by the rule `ayl init` and the demo script tell a demo library
       by (`ingest.foreign.foreign_books`: every row and every ledger row,
-      against every entry of `corpus/manifest.yaml`). An index folder that
-      does not exist holds none; one that cannot be read is not shown to.
+      against every entry of `corpus/manifest.yaml`), and every book in its
+      transcripts tables is one a ledger row of the demo build vouches for
+      (`_unvouched_books`). An index folder that does not exist holds none;
+      one that cannot be read is not shown to.
       A leading `~` names two folders, and both are asked: LanceDB expands it
       where it opens the index (`$HOME/...`), a file operation takes it
       literally (`<cwd>/~/...`), and a LIBRARY_DB_PATH read from a `.env`
@@ -142,12 +144,55 @@ def _why_not_a_demo_run(golden: Path, indexes: tuple[Path, ...]) -> str | None:
                                        / "manifest.yaml").read_text(encoding="utf-8"))
             keys = {book_key(entry["title"], entry["author"])
                     for entry in manifest["books"] + manifest["canaries"]}
-            foreign = foreign_books(lancedb.connect(str(index)), keys)
+            db = lancedb.connect(str(index))
+            foreign = foreign_books(db, keys)
+            unvouched = 0 if foreign else _unvouched_books(db)
         except Exception as error:
             return f"the index could not be read to tell ({type(error).__name__})"
         if foreign:
             return f"the index holds {len(foreign)} book(s) that are not the demo corpus's"
+        if unvouched:
+            return (f"the index holds {unvouched} book(s) no ledger row of the demo build "
+                    f"vouches for")
     return None
+
+
+def _unvouched_books(db) -> int:
+    """How many books in the index's transcripts tables no ledger row of the
+    demo build vouches for: each row's `book_id` must be the id of a ledger
+    row whose `source_ref` names a manifest entry (`manifest:<id>`), the one
+    the demo script records for every book it builds.
+
+    `foreign_books` tells a book by its key, a title and an author, and by a
+    ledger row that names another source; a reader's own edition of a
+    manifest title carries the demo's key, and once a crash between the
+    ledger's delete and its add has left no ledger row for it, nothing there
+    tells it apart. Here its rows carry an id no manifest row has. This is
+    provenance, not the text: the demo build records no digest of what it
+    ingested (the manifest pins the downloaded source files), so nothing
+    shows a row's text is the shipped one. A transcripts table without a
+    `book_id` column — built before the ledger — vouches for nothing. The
+    cards tables carry no ledger columns by design and are judged by
+    `foreign_books` alone."""
+    import pyarrow.compute as pc
+    from ask_your_library.ingest.ledger import open_ledger
+    from ask_your_library.ingest.publish import table_names
+    vouched = {row["book_id"] for row in open_ledger(db).all_rows()
+               if str(row.get("source_ref") or "").startswith("manifest:")}
+    unvouched: set[str] = set()
+    for name in table_names(db):
+        if not name.startswith("transcripts_"):
+            continue
+        table = db.open_table(name)
+        count = table.count_rows()
+        if not count:
+            continue
+        if "book_id" not in table.schema.names:
+            unvouched.add(f"{name} (no book_id)")
+            continue
+        ids = table.search().select(["book_id"]).limit(count).to_arrow().column("book_id")
+        unvouched |= {book_id or "" for book_id in pc.unique(ids).to_pylist()} - vouched
+    return len(unvouched)
 
 
 def refuse_output_in_work_tree(folder: Path, kind: str = "eval") -> None:

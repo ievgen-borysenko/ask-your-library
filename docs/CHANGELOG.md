@@ -30,7 +30,8 @@
   inside this repository, in its tree or in any other work tree of it (a `git worktree add` sibling,
   told apart by the git directory they share), the licence boundary of the NoDerivatives works.
   The eval harnesses' `eval/results/` stays out of the rule only on a run over the demo corpus
-  alone — a golden set shipped for it over an index holding no book outside the manifest; any
+  alone — a golden set shipped for it over an index holding no book outside the manifest, each
+  with the ledger row the demo build records for it; any
   other run (a golden set or an index of the reader's) refuses a results folder, and with
   `--record-plans` a recordings folder, inside a work tree before anything is billed. A
   0.5.x setup with any of these inside a repository stops at its first command:
