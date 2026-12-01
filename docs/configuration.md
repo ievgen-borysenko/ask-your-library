@@ -32,7 +32,12 @@ setting that decides where your data goes, its value and which of the three plac
 configuration before installing anything. Neither prints a URL-valued setting as written: only
 its `scheme://host[:port]`, with "(path not shown)" when a path or query followed, and for a value
 with an `@` anywhere, or one that is not a plain URL, the words
-`<not shown: the value carries a credential or is not a plain URL>`. Nothing a server sends
+`<not shown: the value carries a credential or is not a plain URL>`. A variable named like a
+credential (`KEY`, `TOKEN`, `SECRET` or `PASSWORD` in its name) is shown as `<set, N chars>`, and
+`ayl init` replaces any line that holds its value — in what the line prints, or in the raw value of
+a setting the line was made from, a value under four characters as a token of its own — by one
+naming only the setting; `true`, `false`, `yes`, `no`, `on`, `off`, `0` and `1` are not taken for
+such a value. Nothing a server sends
 back — an error, an error body, a progress stage — is printed either: `ayl init` says in its own
 words that the server reported an error, with the HTTP status, and points to Ollama's own log.
 
