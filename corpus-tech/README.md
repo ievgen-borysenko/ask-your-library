@@ -154,8 +154,9 @@ to is decided in one function, `card_dir()`, which sends every card of an ND wor
 card, to `AYL_HOME` — and that folder is refused when it resolves inside a git work tree, by the one
 check every place the reader's text is written goes through
 ([ADR-032](../docs/adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override)).
-That check's one override, `AYL_ALLOW_WORK_TREE=1`, covers other work trees but never this
-repository's own: the shelf's own check, `refuse_in_this_repository()`, run before the shared one in
+That check's one override, `AYL_ALLOW_WORK_TREE=1`, covers work trees of other repositories but
+never any work tree of this one (its checkout, or a `git worktree add` sibling of it): the shelf's
+own check, `refuse_in_this_repository()`, run before the shared one in
 `local_cards_dir()`, `card_path()` and `write_card()`, refuses a local card inside this repository
 whatever the variable says, because the licence boundary is the repository and a reader's consent
 about their own text cannot consent for a licensor. The rule, the belt-and-braces check, the refusal
@@ -170,9 +171,12 @@ defaults to `~/AskYourLibrary`, outside any checkout, and a local card of this s
 may set it. **It is never a folder inside the repository**: `.gitignore` is not a boundary — a `git
 add -f` walks through it — so the script checks the resolved path instead, and refuses to write a
 local card when `AYL_HOME` is inside any git work tree, this checkout or another, and refuses a card
-file that is a symlink. `AYL_ALLOW_WORK_TREE=1` lifts the refusal for another work tree — a reader's
-statement that the work tree is theirs, and that keeping a card they may not share out of any commit
-they push is then theirs to do — but never for this repository's own tree, and never for a symlink.
+file that is a symlink. `AYL_ALLOW_WORK_TREE=1` lifts the refusal for a work tree of ANOTHER
+repository — a reader's statement that the work tree is theirs, and that keeping a card they may not
+share out of any commit they push is then theirs to do — but never for any work tree of this
+repository: not this checkout, not a sibling made by `git worktree add`, not the main checkout seen
+from one (they share one git directory, and commit into and publish from the same repository); and
+never for a symlink.
 The card is written as a fresh file renamed over the name, so a hard link planted there is replaced,
 not written through, and the folder is checked again right before the rename. What it detects is a
 `.git` in the path or above it: a bare-repository dotfiles setup (`git --git-dir=~/.dotfiles

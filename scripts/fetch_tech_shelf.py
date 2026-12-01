@@ -1383,7 +1383,8 @@ def card_path(work: dict) -> Path:
         # The licence rule first: inside this repository the shared check's
         # advice (set AYL_ALLOW_WORK_TREE=1) would only lead to this refusal.
         # Then the one check of every write sink, override and all (ADR-032):
-        # any other work tree, and a symlink whatever the override says.
+        # a work tree of any other repository, and a symlink whatever the
+        # override says.
         refuse_in_this_repository(path, work)
         private_file(path, "cards")
     return path
