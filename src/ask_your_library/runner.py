@@ -329,7 +329,7 @@ def run_question(graph, question: str, history: list[str], scratch_dir: Path,
     # the umask would otherwise make it world-readable for the length of the
     # run. O_EXCL turns the (already unlikely) name collision into an error
     # instead of an append to another run's evidence; a caller that chose the
-    # name means to reuse it, so that one is truncated instead.
+    # name means to reuse it, so that one is replaced by a new empty file.
     scratchpad = create_scratchpad(scratch_dir, scratchpad_name
                                    or f"run-{int(time.time())}-{uuid.uuid4().hex[:8]}.md",
                                    truncate=bool(scratchpad_name), judged=scratch_is_a_sink)

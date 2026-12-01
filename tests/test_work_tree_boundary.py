@@ -1050,6 +1050,31 @@ def test_the_eval_harness_s_scratchpads_stay_unjudged_until_its_own_issue(
     assert not (repo / "pads").exists()
 
 
+@pytest.mark.parametrize("write", ["created with truncate", "appended to unpinned"])
+def test_a_hard_link_at_a_scratchpad_s_name_is_not_written_through(tmp_path, write):
+    """Found in review: `create_scratchpad(truncate=True)` opened an existing
+    name with O_TRUNC, and an append to a scratchpad no question created
+    opened it with O_APPEND, so a hard link planted at the name emptied, or
+    grew, the checkout's file that shares its inode. A reused name is now
+    removed and made anew; an append refuses a judged scratchpad that has
+    another name too."""
+    repo = work_tree(tmp_path / "notes")
+    tracked = repo / "tracked.md"
+    tracked.write_text("as committed\n", encoding="utf-8")
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    os.link(tracked, folder / "q1.md")
+    if write == "created with truncate":
+        path = home.create_scratchpad(folder, "q1.md", truncate=True)
+        home.append_scratchpad(path, "a passage\n")
+        home.forget_scratchpad(path)
+        assert (folder / "q1.md").read_text(encoding="utf-8") == "a passage\n"
+    else:
+        with pytest.raises(OSError, match="has another name too"):
+            home.append_scratchpad(folder / "q1.md", "a passage\n")
+    assert tracked.read_text(encoding="utf-8") == "as committed\n"
+
+
 @pytest.mark.parametrize("name", ["hop/../../repo/pad.md", "../repo/pad.md", "..", ".", "",
                                   "a\0b.md", "sub/pad.md"])
 def test_a_scratchpad_name_that_is_not_one_file_name_is_refused_before_anything_is_opened(

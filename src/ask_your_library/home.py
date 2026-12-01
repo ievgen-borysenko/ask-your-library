@@ -446,8 +446,11 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
     The folder is refused inside a git work tree (`refuse_in_work_tree`, kind
     "scratch"), created, opened, and judged again on the path its descriptor
     holds; the file is created through that descriptor and never through a
-    link at its name (O_NOFOLLOW), 0600 from the first byte, with O_EXCL — or
-    truncated, for a caller that reuses a name it chose (`truncate`). `name`
+    link at its name (O_NOFOLLOW), 0600 from the first byte, with O_EXCL. A
+    caller that reuses a name it chose (`truncate`) gets the old entry
+    removed through the descriptor first and a new file made the same way,
+    never the old one truncated: a hard link at the name would truncate the
+    file it shares an inode with, a checkout's say. `name`
     is one file name and nothing more (`_scratchpad_name`), refused before
     anything is created: a separator or a `..` in it would reach out of the
     checked folder. Its device and inode are kept, so `append_scratchpad`
@@ -468,8 +471,12 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
     try:
         if judged:
             refuse_in_work_tree(_held_path(directory) or folder, "scratch")
-        flags = (os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-                 | (os.O_TRUNC if truncate else os.O_EXCL))
+        if truncate:
+            try:
+                os.unlink(name, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         handle = os.open(name, flags, 0o600, dir_fd=directory)
         try:
             made = os.fstat(handle)
@@ -500,7 +507,9 @@ def append_scratchpad(path: str | Path, text: str) -> None:
 
     A path no question of this process created — a node called on its own,
     as the unit tests call them — has no file to hold to: it is created on
-    its first append, through no link, and judged."""
+    its first append, through no link, and judged. A judged scratchpad with
+    another name too (`st_nlink > 1`, a hard link) is refused: appending
+    would write into whatever file shares its inode."""
     path = Path(path)
     _scratchpad_name(path.name)
     known = _scratchpads.get(str(path))
@@ -514,6 +523,10 @@ def append_scratchpad(path: str | Path, text: str) -> None:
         opened = os.fstat(handle)
         if known is not None and (opened.st_dev, opened.st_ino) != known[:2]:
             tail = "is no longer the scratchpad this question created; nothing was written"
+            raise OSError(screened(f"{path} {tail}", f"A scratchpad ({HIDDEN}) {tail}", path,
+                                   kind="scratch"))
+        if judged and opened.st_nlink > 1:
+            tail = "has another name too (a hard link to a file elsewhere); nothing was written"
             raise OSError(screened(f"{path} {tail}", f"A scratchpad ({HIDDEN}) {tail}", path,
                                    kind="scratch"))
         if judged:
