@@ -736,6 +736,24 @@ def test_backup_destination_passes_with_the_override(built, tmp_path, capsys,  #
     assert capsys.readouterr().err.count(NOTE + "a backup at") == 1
 
 
+@pytest.mark.parametrize("journal", ["chat.db-wal", "chat.db-shm", "chat.db-journal"])
+def test_backup_s_chat_source_with_a_journal_linked_into_a_work_tree_is_refused(
+        built, tmp_path, journal):  # noqa: F811
+    """Found in review: the backup judged the chat database and not the
+    journal files SQLite opens read-write beside it, so a `-wal`, `-shm` or
+    `-journal` linked into a work tree could be written there when the copy
+    closed its connection. Each is judged, before anything is opened."""
+    repo = work_tree(tmp_path / "notes")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    source = chat_db(outside, rows=("kept",))
+    source.with_name(journal).symlink_to(repo / journal)
+    with pytest.raises(BackupError, match="the web chat's database"):
+        backup(tmp_path / "db", tmp_path / "backups", chat_db=source)
+    assert not (tmp_path / "backups").exists()
+    assert sorted(path.name for path in repo.iterdir()) == [".git"]
+
+
 @pytest.mark.parametrize("link", [False, True], ids=["the file", "a link to it"])
 def test_backup_s_chat_source_inside_a_work_tree_is_refused_and_passes_with_the_override(
         built, tmp_path, monkeypatch, capsys, link):  # noqa: F811

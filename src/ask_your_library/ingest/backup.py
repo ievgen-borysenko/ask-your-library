@@ -181,6 +181,15 @@ def _refuse_symlinks(root: Path, what: str) -> None:
         f"symlinks; remove them (or copy the real files in) and try again.")
 
 
+def chat_db_files(chat_db: Path) -> list[Path]:
+    """The chat database and the journal files SQLite keeps beside it
+    (`ui.launcher.CHAT_DB_FILES`), named beside `chat_db` and beside the file
+    it resolves to: each a file SQLite may open read-write."""
+    bases = dict.fromkeys((chat_db, chat_db.resolve()))
+    return [base.with_name(base.name + suffix) for base in bases
+            for suffix in ("", "-wal", "-shm", "-journal")]
+
+
 def chat_db_snapshot(source: Path) -> bytes:
     """The bytes of one consistent snapshot of the chat database, taken
     through SQLite's backup API (`copy_chat_db`'s reason) into memory, so
@@ -297,8 +306,10 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
         # (ADR-032): `copy_chat_db` opens it read-write, and closing a
         # connection over a database in WAL mode can checkpoint it, which
         # writes its pages. Resolved, so a link at its name counts where it
-        # points.
-        _refuse_in_work_tree(chat_db, "chat")
+        # points; and its journal files with it, which SQLite opens read-write
+        # beside the name and beside the file the name resolves to.
+        for each in chat_db_files(chat_db):
+            _refuse_in_work_tree(each, "chat")
 
     with ingest_lock(db_path, command="ayl backup", doing="back up"):
         # Before anything is written: a tree that cannot be copied faithfully
