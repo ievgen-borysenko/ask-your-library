@@ -637,6 +637,8 @@ SETTINGS_READ_OUTSIDE_THIS_TREE = {
     "LANGSMITH_TRACING": "read by the LangSmith SDK (the legacy flag)",
     "LANGSMITH_TRACING_V2": "read by the LangSmith SDK, which takes precedence over LANGCHAIN_*",
     "OLLAMA_CONTEXT_LENGTH": "read by the Ollama server, which decides the context window",
+    "TOKENIZERS_PARALLELISM": "read by Hugging Face's tokenizers; named as a switch that only "
+                              "looks like a credential (`protected.NOT_SECRET_NAMES`)",
 }
 
 
