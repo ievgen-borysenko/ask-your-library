@@ -1872,7 +1872,6 @@ One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink ca
 | the demo library and its cache | `$AYL_HOME/demo/`, or the demo script's `--cache-dir` | `ayl init` before the build; the script itself for a named `--cache-dir`, the folder and its `raw/` and `prepared/` resolved, before the first write, then each file and folder it writes there, resolved, right before it (without one, the checkout's own `data/` is the developer's layout, ADR-026) | `AYL_HOME`, another `--cache-dir` |
 | `config.env` | `$AYL_HOME/config.env` | `ayl init` step 4, through `home.write_private` | `AYL_HOME` |
 | the engineer's shelf's local cards | `$AYL_HOME/cards/tech/` | `scripts/fetch_tech_shelf.py`, folder and file; inside this repository refused whatever the override says (below) | `AYL_HOME` |
-| the eval harnesses' output, on a run not over the demo corpus alone (below) | `EVAL_RESULTS_DIR`, else `eval/results/`; with `--record-plans`, `AYL_PLAN_RECORDINGS_DIR`, else `eval/recordings/` | `run_agent_eval.py`, `run_ablation.py` and `run_plan_eval.py` before anything is written or billed; then each scratchpad where it lands, as above (kind `eval`) | `EVAL_RESULTS_DIR`, `AYL_PLAN_RECORDINGS_DIR` |
 
 `home.write_private` keeps its two other guards unchanged: a symlink at the file's name is refused
 whatever the override says, and the folder is checked again right before the rename, now with the
@@ -1930,21 +1929,10 @@ repository tracking the home folder, point `AYL_HOME` at a folder it does not tr
 
 **What is not a sink.** The demo corpus's downloads and prepared texts (`data/raw/`,
 `data/prepared/`, public-domain sources pinned by the manifest), the committed inputs, and the
-eval harnesses' results directory (`eval/results/`, gitignored, named by `EVAL_RESULTS_DIR`) on a
-run over the demo corpus alone are not checked: they are derived from the repository's own
-inputs, not the reader's books. A run is over the demo corpus alone when both hold
-(`not_a_demo_run` in `eval/run_agent_eval.py`): `GOLDEN_PATH` is one of the sets this checkout
-ships for the demo corpus (`eval/golden/en-demo*.yaml`), and the index holds no book that is not
-the demo corpus's, by the rule `ayl init` tells a demo library by (`ingest.foreign.foreign_books`,
-rows and ledger, against `corpus/manifest.yaml`; a missing index holds none, an unreadable one is
-not shown to). Such a run writes its scratchpads with `scratch_sink=None`. Any other run — the
-documented custom-library mode (`GOLDEN_PATH=... LIBRARY_DB_PATH=...`), or a shipped set asked of
-the reader's own index — writes the reader's passages, so its results directory is a sink (kind
-`eval`): `run_agent_eval.py`, `run_ablation.py` and `run_plan_eval.py` refuse it inside a work
-tree before anything is written or billed, and so does `--record-plans` its recordings folder
-(`AYL_PLAN_RECORDINGS_DIR`, `eval/recordings/`, committed by design); each scratchpad is judged
-where it lands. The refusal names `EVAL_RESULTS_DIR` (or `AYL_PLAN_RECORDINGS_DIR`) and the
-override. The web chat's Chainlit configuration, translation and welcome page are
+eval harness's results directory (`eval/results/`, gitignored, scratchpads of runs over the demo
+corpus, named by `EVAL_RESULTS_DIR`; the harness runs its questions with `scratch_is_a_sink=False`)
+are not checked: they are derived from the repository's own
+inputs, not the reader's books. The web chat's Chainlit configuration, translation and welcome page are
 generated from the package; they are written only after the chat database's check has passed.
 
 **Consequences.** A 0.5.x setup with any of these inside a work tree stops at its first command:

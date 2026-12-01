@@ -176,11 +176,6 @@ OVERRIDES = {
     # The demo script's own `--cache-dir`: named on its command line, and moved
     # by naming another, not by AYL_HOME.
     "demo-cache": ("the demo build's cache", None, ""),
-    # The eval harnesses' output on a run that is not over the demo corpus
-    # alone (`eval/run_agent_eval.py`, `not_a_demo_run`); on one that is,
-    # ADR-032 leaves it unjudged.
-    "eval": ("the eval harness's reports and scratchpads", "EVAL_RESULTS_DIR", ""),
-    "recordings": ("the plan recordings", "AYL_PLAN_RECORDINGS_DIR", ""),
     None: ("files that may never be shared", None, ""),
 }
 
@@ -289,41 +284,38 @@ def scratch_dir() -> Path:
 
 # The scratchpads this process created (`create_scratchpad`), by path: the
 # device and inode of each file, so an append lands on that file or nowhere,
-# and the kind of sink the work-tree rule judges it as (None: no sink).
-_scratchpads: dict[str, tuple[int, int, str | None]] = {}
+# and whether it is a sink the work-tree rule judges.
+_scratchpads: dict[str, tuple[int, int, bool]] = {}
 
 
 def create_scratchpad(folder: Path, name: str, truncate: bool = False,
-                      sink: str | None = "scratch") -> Path:
+                      judged: bool = True) -> Path:
     """The scratchpad of one question, created in `folder` and judged where it
     lands — on every call, because a command judges its scratch folder once,
     before its first question (`ayl ask`), or at its launch (the web chat),
     and the folder can be swapped for a link into a checkout between two
     questions, which every later question's passages would follow.
 
-    The folder is refused inside a git work tree (`refuse_in_work_tree`, as
-    the kind `sink` names: "scratch" unless said), created, opened, and
-    judged again on the path its descriptor holds; the file is created
-    through that descriptor and never through a link at its name
-    (O_NOFOLLOW), 0600 from the first byte, with O_EXCL — or truncated, for a
-    caller that reuses a name it chose (`truncate`). Its
+    The folder is refused inside a git work tree (`refuse_in_work_tree`, kind
+    "scratch"), created, opened, and judged again on the path its descriptor
+    holds; the file is created through that descriptor and never through a
+    link at its name (O_NOFOLLOW), 0600 from the first byte, with O_EXCL — or
+    truncated, for a caller that reuses a name it chose (`truncate`). Its
     device and inode are kept, so `append_scratchpad` writes to this file
     only. `forget_scratchpad` drops them when the question is over.
 
-    `sink=None` is for the eval harness's results folder on a run over the
-    demo corpus alone, which ADR-032 names as no sink (`EVAL_RESULTS_DIR`,
-    inside the checkout by default): the work-tree check is left out, for
-    the file and its appends; everything else stays. Any other eval run's
-    scratchpads are judged as kind "eval", whose refusal names
-    EVAL_RESULTS_DIR."""
+    `judged=False` is for the eval harness's results folder, which ADR-032
+    names as no sink (`EVAL_RESULTS_DIR`, inside the checkout by default,
+    scratchpads of runs over the demo corpus): the work-tree check is left
+    out, for the file and its appends; everything else stays."""
     folder = Path(folder)
-    if sink is not None:
-        refuse_in_work_tree(folder, sink)
+    if judged:
+        refuse_in_work_tree(folder, "scratch")
     folder.mkdir(parents=True, exist_ok=True)
     directory = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
-        if sink is not None:
-            refuse_in_work_tree(_held_path(directory) or folder, sink)
+        if judged:
+            refuse_in_work_tree(_held_path(directory) or folder, "scratch")
         flags = (os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
                  | (os.O_TRUNC if truncate else os.O_EXCL))
         handle = os.open(name, flags, 0o600, dir_fd=directory)
@@ -334,7 +326,7 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
     finally:
         os.close(directory)
     path = folder / name
-    _scratchpads[str(path)] = (made.st_dev, made.st_ino, sink)
+    _scratchpads[str(path)] = (made.st_dev, made.st_ino, judged)
     return path
 
 
@@ -349,8 +341,7 @@ def append_scratchpad(path: str | Path, text: str) -> None:
     a file that went, written only when it is the very file
     `create_scratchpad` made (its device and inode), and refused when the
     path its descriptor holds is inside a git work tree (`refuse_in_work_tree`,
-    override and all, as the kind it was created as) — unless it was created
-    as no sink (`sink=None`). A
+    override and all) — unless it was created as no sink (`judged=False`). A
     scratch folder swapped for a link into a checkout in the middle of a
     question leaves the rest of its passages nowhere rather than there; the
     caller (`nodes._best_effort`) says so once and the run goes on.
@@ -360,7 +351,7 @@ def append_scratchpad(path: str | Path, text: str) -> None:
     its first append, through no link, and judged."""
     path = Path(path)
     known = _scratchpads.get(str(path))
-    sink = "scratch" if known is None else known[2]
+    judged = known is None or known[2]
     if known is None:
         refuse_in_work_tree(path.parent, "scratch")
     flags = (os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
@@ -371,8 +362,8 @@ def append_scratchpad(path: str | Path, text: str) -> None:
         if known is not None and (opened.st_dev, opened.st_ino) != known[:2]:
             raise OSError(f"{path} is no longer the scratchpad this question created; "
                           f"nothing was written")
-        if sink is not None:
-            refuse_in_work_tree(_held_path(handle) or path, sink)
+        if judged:
+            refuse_in_work_tree(_held_path(handle) or path, "scratch")
         with os.fdopen(handle, "a", encoding="utf-8", errors="replace") as out:
             handle = None
             out.write(text)

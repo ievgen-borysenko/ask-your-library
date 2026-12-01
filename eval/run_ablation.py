@@ -503,9 +503,6 @@ def main(argv: list[str] | None = None) -> None:
     items = [q for q in golden["questions"] if not args.ids or q["id"] in args.ids]
 
     results_dir = harness.RESULTS_DIR
-    # The harness's rule (ADR-032): no output in a work tree unless the run is
-    # over the demo corpus alone.
-    harness.refuse_output_in_work_tree(results_dir)
     results_dir.mkdir(parents=True, exist_ok=True)
     fingerprint = harness.run_fingerprint()
     stamp = int(time.time())

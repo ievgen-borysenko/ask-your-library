@@ -69,10 +69,9 @@ import yaml
 
 from ask_your_library.catalog import CATALOG_OPS
 from ask_your_library.graph import build_graph
-from ask_your_library.bookkey import book_key, title_of
+from ask_your_library.bookkey import title_of
 from ask_your_library.i18n import t
-from ask_your_library import home, library
-from ask_your_library.ingest.foreign import foreign_books
+from ask_your_library import library
 from ask_your_library.config import (CHAPTER_HIT_CHARS, CHAPTER_SCAN_CHARS, MAX_CLARIFY_CANDIDATES,
                                      MAX_DROPPED_STREAK, MAX_EMPTY_STREAK, MAX_STEPS,
                                      PRICE_IN_PER_MTOK, PRICE_OUT_PER_MTOK, QUESTION_DEADLINE_S, SEARCH_HIT_CHARS)
@@ -86,77 +85,6 @@ from ask_your_library.provenance import HIT_ID_STRICT
 from ask_your_library.runner import run_question
 
 GOLDEN_PATH = Path(os.environ.get("GOLDEN_PATH", Path(__file__).parent / "golden" / "en-demo.yaml"))
-
-# The golden sets this checkout ships for the demo corpus (docs/evaluation.md;
-# en-tech.yaml is the engineer's shelf's, not the demo corpus's).
-DEMO_GOLDEN_SETS = ("en-demo.yaml", "en-demo-catalog.yaml", "en-demo-extended.yaml")
-_demo_verdicts: dict[tuple[str, str], str | None] = {}
-
-
-def not_a_demo_run() -> str | None:
-    """Why this run is not verifiably over the demo corpus, or None when it is.
-
-    ADR-032 leaves the eval harnesses' output — the reports and scratchpads in
-    EVAL_RESULTS_DIR, `eval/results/` in the checkout by default — out of the
-    work-tree rule for a run over the demo corpus alone, whose text is the
-    repository's own. Verifiably means both of:
-    - GOLDEN_PATH, resolved, is one of DEMO_GOLDEN_SETS in this checkout's
-      `eval/golden/`: a set of the reader's asks the reader's questions;
-    - the index (`config.DB_PATH`) holds no book that is not the demo
-      corpus's, by the rule `ayl init` and the demo script tell a demo library
-      by (`ingest.foreign.foreign_books`: every row and every ledger row,
-      against every entry of `corpus/manifest.yaml`). An index folder that
-      does not exist holds none; one that cannot be read is not shown to.
-    Anything else is a run whose output may hold the reader's text: the
-    documented custom-library mode (`GOLDEN_PATH=... LIBRARY_DB_PATH=...`),
-    or a shipped set asked of the reader's own index — the one read when
-    LIBRARY_DB_PATH is unset. Its output is judged like every other sink
-    (`refuse_output_in_work_tree`, and each scratchpad in `run_one`). Asked
-    once per golden set and index in a process."""
-    from ask_your_library import config
-    golden, index = Path(GOLDEN_PATH).resolve(), Path(config.DB_PATH)
-    key = (str(golden), str(index))
-    if key not in _demo_verdicts:
-        _demo_verdicts[key] = _why_not_a_demo_run(golden, index)
-    return _demo_verdicts[key]
-
-
-def _why_not_a_demo_run(golden: Path, index: Path) -> str | None:
-    shipped = Path(__file__).resolve().parent / "golden"
-    if golden not in {(shipped / name).resolve() for name in DEMO_GOLDEN_SETS}:
-        return "the golden set (GOLDEN_PATH) is not one this checkout ships for the demo corpus"
-    if not index.exists():
-        return None
-    try:
-        import lancedb
-        manifest = yaml.safe_load((Path(__file__).resolve().parents[1] / "corpus"
-                                   / "manifest.yaml").read_text(encoding="utf-8"))
-        keys = {book_key(entry["title"], entry["author"])
-                for entry in manifest["books"] + manifest["canaries"]}
-        foreign = foreign_books(lancedb.connect(str(index)), keys)
-    except Exception as error:
-        return f"the index could not be read to tell ({type(error).__name__})"
-    if foreign:
-        return f"the index holds {len(foreign)} book(s) that are not the demo corpus's"
-    return None
-
-
-def refuse_output_in_work_tree(folder: Path, kind: str = "eval") -> None:
-    """Exit 2 — before anything is written or billed — when this is no demo
-    run (`not_a_demo_run`) and `folder` lies inside a git work tree, unless
-    AYL_ALLOW_WORK_TREE=1 (`home.refuse_in_work_tree`). `folder` is where the
-    run writes its reports and scratchpads (kind "eval": the refusal names
-    EVAL_RESULTS_DIR) or its plan recordings (kind "recordings",
-    AYL_PLAN_RECORDINGS_DIR). A demo run writes there as it always has."""
-    why = not_a_demo_run()
-    if why is None:
-        return
-    try:
-        home.refuse_in_work_tree(folder, kind)
-    except home.WorkTreeRefusal as error:
-        print(f"refusing to run: this is no run over the demo corpus alone — {why} — so what it "
-              f"writes may hold your own text. {error}", file=sys.stderr)
-        sys.exit(2)
 
 
 def git_code_stamp() -> str:
@@ -589,13 +517,12 @@ def run_one(graph, item: dict, attempt: int = 1) -> dict:
         steps_log.append(f"clarify: {question_to_user}")
         return auto_clarify_reply(item)
 
-    # The results folder is no sink of the work-tree rule on a run over the
-    # demo corpus alone (ADR-032, `not_a_demo_run`); on any other run each
-    # scratchpad is judged where it lands, and refused in a work tree.
+    # The results folder is no sink of the work-tree rule (ADR-032): it is in
+    # the checkout by default, and its scratchpads are runs over the demo corpus.
     result = run_question(graph, item["question"], history=[], scratch_dir=RESULTS_DIR,
                           on_event=on_event, on_clarify=on_clarify,
                           scratchpad_name=f"scratch-{item['id']}{suffix}.md",
-                          scratch_sink=None if not_a_demo_run() is None else "eval")
+                          scratch_is_a_sink=False)
     if result.failure is not None:
         # `is not None`, not truthiness: an exception class may define __bool__
         # or __len__, and a falsy one would be replaced here by a stand-in that
@@ -1464,11 +1391,6 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(2)
     items = [q for q in golden["questions"] if not wanted_ids or q["id"] in wanted_ids]
 
-    # Before the results folder is made and before anything is billed: a run
-    # that is not over the demo corpus alone writes nowhere in a work tree.
-    refuse_output_in_work_tree(RESULTS_DIR)
-    if args.record_plans:
-        refuse_output_in_work_tree(load_plan_recording().RECORDINGS_DIR, "recordings")
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = int(time.time())
     out_path = RESULTS_DIR / f"answers-{stamp}.md"

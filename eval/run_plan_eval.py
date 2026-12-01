@@ -495,9 +495,6 @@ def main(argv: list[str] | None = None) -> None:
     golden_file = harness.GOLDEN_PATH
     golden = yaml.safe_load(golden_file.read_text(encoding="utf-8"))
     harness.check_golden(golden["questions"])
-    # The harness's rule (ADR-032): no output in a work tree unless the run is
-    # over the demo corpus alone — a replay reads the index's catalogue.
-    harness.refuse_output_in_work_tree(RESULTS_DIR)
     facts = harness.run_facts(1)
 
     path = (Path(args.recording) if args.recording
