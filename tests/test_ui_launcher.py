@@ -141,6 +141,22 @@ def test_an_ipv6_literal_is_refused_because_the_host_check_cannot_match_one(root
                                                                     "http://127.0.0.1:8000"]
 
 
+def test_a_refused_host_is_never_echoed():
+    """Found by the re-review: both refusals printed the value given with
+    --host or CHAINLIT_HOST, which is the reader's to set and may be
+    anything — a `.env` may interpolate a key into it. A refused host is now
+    named by its setting alone, never by its value."""
+    import secrets
+
+    token = secrets.token_hex(4)
+    for refused_host in (f"cnry{token}..not-a-name", f"fd00::{token[:4]}"):
+        with pytest.raises(SystemExit) as refused:
+            launcher.checked_host(refused_host)
+        message = str(refused.value.code)
+        assert refused_host not in message and token not in message
+        assert "--host / CHAINLIT_HOST" in message
+
+
 def test_a_host_is_lowercased_because_the_check_that_reads_it_compares_exactly(root):
     """A browser sends the name lowercased and the trusted-host middleware
     compares strings exactly, so `--host Books.local` was a server that refused

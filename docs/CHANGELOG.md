@@ -74,7 +74,8 @@
   configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or
   `LLM_REASONING` either, nor of a numeric setting, whether it does not parse or parses and is out
   of range (`MAX_CLARIFY_CANDIDATES` above 5, a `CHAPTER_SCAN_CHARS` below `CHAPTER_HIT_CHARS`):
-  the error names the setting and what it may be. A mistyped or blank
+  the error names the setting and what it may be; nor does `ayl ui` echo a refused `--host` /
+  `CHAINLIT_HOST`. A mistyped or blank
   `EMBED_BACKEND` now stops every command at its start, with one line and exit status 2: it was
   read as it stood, and the preflight of `ayl doctor`, `ayl books` and `ayl ask` printed it inside
   a table name. Pre-existing; found in the review of #206.

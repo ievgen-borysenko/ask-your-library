@@ -306,16 +306,19 @@ def checked_host(host: str) -> str:
         address = ipaddress.ip_address(name)
     except ValueError:
         address = None
+    # Neither refusal prints the value: it is the reader's to set, a `.env` may
+    # interpolate anything into it, and a refused one is by definition not a
+    # host name this command chose. The setting is named instead.
     if address is not None and address.version == 6:
-        raise SystemExit(f"{name!r} cannot be served: an IPv6 address reaches this server as the "
-                         f"bracketed Host header `[{name}]`, which the host check cannot match, "
-                         f"so every browser request would be refused. Use a DNS name that "
-                         f"resolves to it, or 127.0.0.1")
+        raise SystemExit("the host named with --host / CHAINLIT_HOST is an IPv6 address, which "
+                         "cannot be served: it reaches this server as a bracketed Host header, "
+                         "which the host check cannot match, so every browser request would be "
+                         "refused. Use a DNS name that resolves to it, or 127.0.0.1")
     if address is not None:
         return name
     if len(name) > 253 or not HOSTNAME.fullmatch(name):
-        raise SystemExit(f"{name!r} is not a host: --host / CHAINLIT_HOST takes an IPv4 "
-                         f"address or a DNS name")
+        raise SystemExit("the host named with --host / CHAINLIT_HOST is not a host (its value is "
+                         "not shown): it takes an IPv4 address or a DNS name")
     return name.lower()
 
 
