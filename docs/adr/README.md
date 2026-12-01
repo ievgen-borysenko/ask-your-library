@@ -1902,7 +1902,9 @@ names the path, the work tree and the variable; `--help` and `--version` say not
 is checked at import. That line, every refusal, and every other line this boundary prints about a
 path go through one screen (`home.screened`): when the path, or the raw `AYL_HOME` or kind's
 variable it was made from, holds a protected value (`protected.holds_protected`), a fixed line
-names the kind of file and its setting instead. One switch, because the consent is one thing — "my books' text may sit where
+names the kind of file and its setting instead. Both checks fail closed: a folder on the way that
+cannot be searched, where a `.git` cannot be looked for, is refused as a folder that could not be
+checked whatever the override says, and counts as this repository for the licence rule. One switch, because the consent is one thing — "my books' text may sit where
 `git add` reaches it" — and a switch per sink would be seven decisions with the same answer and
 seven chances to forget one; the smaller, per-sink change already exists and is better: the variable
 that moves that one kind of file out of the tree, which every refusal names first.

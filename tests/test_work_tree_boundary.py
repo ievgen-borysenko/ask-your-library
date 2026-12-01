@@ -1824,6 +1824,52 @@ def test_the_help_s_index_and_the_ask_line_never_print_a_protected_value(tmp_pat
     assert canary not in line and line.startswith(f"LIBRARY_DB_PATH={home.NOT_SHOWN} ")
 
 
+# --- a folder that cannot be searched is not a clear one ------------------------
+
+@pytest.fixture
+def locked(tmp_path):
+    """A folder with mode 000: nothing under it can be looked at, a `.git`
+    included. Root searches any folder, so the test means nothing there."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can search a folder with mode 000")
+    folder = tmp_path / "locked"
+    (folder / "sub").mkdir(parents=True)
+    folder.chmod(0)
+    try:
+        yield folder
+    finally:
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("override", ["", "1"], ids=["without the override", "with it"])
+def test_a_folder_that_cannot_be_searched_is_refused_as_unchecked(locked, monkeypatch, capsys,
+                                                                  override):
+    """Found by the re-review: the `.git` probe raised PermissionError under a
+    folder that cannot be searched, a traceback in place of a refusal. Such a
+    folder cannot be told apart from a work tree, so it counts as one (fail
+    closed), and the refusal says it could not be checked, whatever the
+    override says: nothing under it can be written anyway."""
+    monkeypatch.setenv(OVERRIDE, override)
+    target = locked / "sub" / "scratch"
+    assert home.git_work_tree_of(target) is not None
+    with pytest.raises(home.WorkTreeRefusal, match="could not be checked") as refused:
+        home.refuse_in_work_tree(target, "scratch")
+    assert "ASK_SCRATCH_DIR" in str(refused.value)
+    assert NOTE not in capsys.readouterr().err
+
+
+def test_the_licence_check_counts_a_folder_it_cannot_search_as_this_repository(locked,
+                                                                               tmp_path):
+    """The licence check fails closed too: a card under a folder that cannot
+    be searched may be inside this repository, so it is refused as if it
+    were — for the repository and for a linked worktree's shared git
+    directory alike."""
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    for repository in (main, linked, work_tree(tmp_path / "plain")):
+        assert home.in_repository(locked / "sub" / "card.md", repository)
+    assert not home.in_repository(tmp_path / "open" / "card.md", main)
+
+
 def _load_shelf():
     """The script, loaded the way tests/test_tech_shelf.py loads it."""
     import importlib.util

@@ -75,12 +75,31 @@ def git_work_tree_of(path: Path) -> Path | None:
     Judged as given: a leading `~` is NOT expanded here. `Path("~/x")` is
     `<cwd>/~/x` to every file operation, so expanding it would judge a folder
     the writer never opens; a caller whose writer expands (a CLI flag, a
-    variable read with `expanduser`) expands before it asks."""
+    variable read with `expanduser`) expands before it asks.
+
+    A folder on the way that cannot be searched counts as a work tree: what
+    is under it cannot be told apart from one (`_work_tree_probe`)."""
+    return _work_tree_probe(path)[0]
+
+
+def _work_tree_probe(path: Path) -> tuple[Path | None, OSError | None]:
+    """`(tree, unchecked)`: the work tree `git_work_tree_of` returns, and the
+    error that stopped the walk when a `.git` could not be looked for.
+
+    A folder that cannot be searched (mode 000, another user's) raises
+    PermissionError on the probe, and what is under it cannot be told apart
+    from a work tree. So the walk stops there and returns that path as the
+    tree — fail closed, for every caller that asks "is this inside one?" —
+    with the error, which `refuse_in_work_tree` reports as a folder that
+    could not be checked rather than as a checkout."""
     here = Path(path).resolve()
     for folder in (here, *here.parents):
-        if (folder / ".git").exists():
-            return folder
-    return None
+        try:
+            if (folder / ".git").exists():
+                return folder, None
+        except OSError as error:
+            return folder, error
+    return None, None
 
 
 def _git_path_file(path: Path) -> str:
@@ -95,7 +114,7 @@ def _git_path_file(path: Path) -> str:
     return os.fsdecode(path.read_bytes().rstrip(b"\r\n").split(b"\0", 1)[0])
 
 
-def git_common_dir(tree: Path) -> Path | None:
+def git_common_dir(tree: Path, strict: bool = False) -> Path | None:
     """The git directory every work tree of `tree`'s repository shares, resolved,
     or None when `tree` holds no `.git` that names one.
 
@@ -105,7 +124,11 @@ def git_common_dir(tree: Path) -> Path | None:
     (relative to that folder). A submodule's `gitdir` has no `commondir`: it
     is a repository of its own, and its own folder is the answer. Both files
     are parsed as git parses them (`_git_path_file`): a `.git` file that does
-    not start with `gitdir: ` is no work tree to git, and none here."""
+    not start with `gitdir: ` is no work tree to git, and none here.
+
+    `strict` raises an error other than "not there" (a `.git` that cannot be
+    read, a folder that cannot be searched) instead of answering None, for
+    the caller that must fail closed (`in_repository`)."""
     marker = Path(tree) / ".git"
     try:
         if marker.is_dir():
@@ -121,16 +144,19 @@ def git_common_dir(tree: Path) -> Path | None:
         if common.is_file():
             return (gitdir / _git_path_file(common)).resolve()
         return gitdir.resolve()
-    except OSError:
+    except OSError as error:
+        if strict and not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            raise
         return None
 
 
 def _identity(path: Path) -> tuple[int, int] | None:
     """The device and inode `path` names, links followed, or None when nothing
-    is there."""
+    is there. Any other error (a folder on the way that cannot be searched)
+    is raised: `in_repository` cannot tell such a path apart from its own."""
     try:
         found = os.stat(path)
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError, ValueError):
         return None
     return found.st_dev, found.st_ino
 
@@ -150,22 +176,29 @@ def in_repository(path: Path, repository: Path) -> bool:
     `.git` has its common git directory compared with the repository's; a
     folder not created yet is skipped. So a path nested in another repository
     inside such a work tree counts too, and a different repository — another
-    clone included, whose common directory is its own — does not."""
-    real = Path(path).resolve()
-    root = _identity(repository)
-    tree = git_work_tree_of(Path(repository).resolve())
-    common = git_common_dir(tree) if tree is not None else None
-    ours = _identity(common) if common is not None else None
-    for folder in (real, *real.parents):
-        here = _identity(folder)
-        if here is None:
-            continue
-        if here == root:
-            return True
-        if ours is not None and (folder / ".git").exists():
-            theirs = git_common_dir(folder)
-            if theirs is not None and _identity(theirs) == ours:
+    clone included, whose common directory is its own — does not.
+
+    It fails closed: a folder on the path that cannot be searched, or a
+    `.git` that cannot be read, may hide this repository, so the answer is
+    yes — the licence check it serves refuses what it cannot rule out."""
+    try:
+        real = Path(path).resolve()
+        root = _identity(repository)
+        tree = git_work_tree_of(Path(repository).resolve())
+        common = git_common_dir(tree, strict=True) if tree is not None else None
+        ours = _identity(common) if common is not None else None
+        for folder in (real, *real.parents):
+            here = _identity(folder)
+            if here is None:
+                continue
+            if here == root:
                 return True
+            if ours is not None and (folder / ".git").exists():
+                theirs = git_common_dir(folder, strict=True)
+                if theirs is not None and _identity(theirs) == ours:
+                    return True
+    except OSError:
+        return True
     return False
 
 
@@ -301,6 +334,20 @@ def refusal(path: Path, tree: Path, kind: str | None = None) -> str:
                     given, real, tree, home, kind=kind)
 
 
+def unchecked(path: Path, kind: str | None, error: OSError) -> str:
+    """The refusal of a path whose way could not be searched for a `.git`
+    (`_work_tree_probe`): said as that, not as a checkout, with the kind's
+    way out. Through `screened`, like every refusal."""
+    what, variable, flag = OVERRIDES.get(kind, OVERRIDES[None])
+    reason = error.strerror or type(error).__name__
+    escape = (f"set {variable} to put {what} somewhere else{flag}" if variable
+              else "name a place outside it")
+    tail = (f"could not be checked for a git work tree: a folder on its way cannot be searched "
+            f"({reason}): it may be inside a checkout, so {what} will not be written there. "
+            f"Make that folder searchable, or {escape}.")
+    return screened(f"{path} {tail}", f"A path ({HIDDEN}) {tail}", path, kind=kind)
+
+
 # The kinds the override has already been announced for in this process.
 _announced: set = set()
 
@@ -330,10 +377,17 @@ def refuse_in_work_tree(folder: Path, kind: str | None = None) -> Path:
     path earlier checks the very path it will open. `config.confirm_db_path`
     is that caller: `DB_PATH` was resolved at import, and an `AYL_HOME`
     symlink retargeted since then would otherwise have the check look at one
-    folder while the index is written into another."""
-    tree = git_work_tree_of(folder)
+    folder while the index is written into another.
+
+    A folder on the way that cannot be searched could not be checked, and
+    is refused as such whatever the override says (`unchecked`): the
+    override is consent to a work tree the reader knows of, and nothing
+    under such a folder could be written anyway."""
+    tree, error = _work_tree_probe(folder)
     if tree is None:
         return folder
+    if error is not None:
+        raise WorkTreeRefusal(unchecked(folder, kind, error))
     if not work_tree_allowed():
         raise WorkTreeRefusal(refusal(folder, tree, kind))
     _announce(folder, tree, kind)

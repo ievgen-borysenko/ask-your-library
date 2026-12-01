@@ -23,7 +23,8 @@
   (`--refetch`) is judged by the folders that hold its two names, since it moves a link and never
   follows one. Read commands are refused too: `ayl ask`,
   `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared check
-  (`home.refuse_in_work_tree`) does it everywhere; the refusal names the variable that moves that
+  (`home.refuse_in_work_tree`) does it everywhere, and refuses a path under a folder it cannot
+  search as one it could not check; the refusal names the variable that moves that
   one kind of file (`LIBRARY_DB_PATH`, `ASK_SCRATCH_DIR`, `AYL_CHAINLIT_DIR`) and the one override,
   `AYL_ALLOW_WORK_TREE=1` (exactly `1`; read through the usual precedence, per call), which lets
   every sink through with one stderr line per process and kind, never at `--help`. An old
@@ -31,7 +32,8 @@
   it out. The local cards keep a second check the override does not reach: none is ever written
   inside this repository, in its tree or in any other work tree of it (a `git worktree add` sibling,
   told apart by the git directory they share, compared by device and inode so a path spelled in
-  another case is no way round it), the licence boundary of the NoDerivatives works; nor is one
+  another case is no way round it, and a folder that cannot be searched counted as inside it),
+  the licence boundary of the NoDerivatives works; nor is one
   ingested into an index there (`ingest_demo_corpus.py --stage cards`, any card read from outside
   the repository counting as local). A
   0.5.x setup with any of these inside a repository stops at its first command:
