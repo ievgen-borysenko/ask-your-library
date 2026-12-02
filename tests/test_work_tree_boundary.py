@@ -1962,6 +1962,30 @@ def test_a_protected_value_in_the_raw_setting_hides_the_path_made_from_it(
     assert home.HIDDEN in str(refused.value) and "ASK_SCRATCH_DIR" in str(refused.value)
 
 
+def test_a_pinned_scratchpad_keeps_its_inode_number_until_it_is_forgotten(tmp_path):
+    """Found by CI on Linux: a scratchpad removed and made again at its name
+    was taken for the one the question created, because ext4 gives a freed
+    inode number to the next file made, and the pin was the device and inode
+    alone (APFS never reuses one so soon, so macOS passed). A descriptor of
+    the file is now held while it is pinned: removed, the file still exists,
+    so no other file can be given its number, and an append to a new file
+    at the name is refused. `forget_scratchpad` closes it."""
+    pads = tmp_path / "pads"
+    pads.mkdir()
+    pad = home.create_scratchpad(pads, "question.md")
+    held = home._scratchpads[str(pad)][3]
+    pad.unlink()
+    assert os.fstat(held).st_nlink == 0, "the removed file lives on through the descriptor"
+    pad.write_text("another file\n", encoding="utf-8")
+    assert os.stat(pad).st_ino != os.fstat(held).st_ino
+    with pytest.raises(OSError, match="is no longer the scratchpad"):
+        home.append_scratchpad(pad, "a passage\n")
+    assert pad.read_text(encoding="utf-8") == "another file\n"
+    home.forget_scratchpad(pad)
+    with pytest.raises(OSError):
+        os.fstat(held)
+
+
 def test_the_file_level_refusals_never_print_a_protected_value(tmp_path, monkeypatch, canary):
     """`private_file`'s link refusal, `write_private`'s two refusals (the
     forbidden root, and the folder that changed before the rename), and a

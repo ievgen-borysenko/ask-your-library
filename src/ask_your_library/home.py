@@ -435,8 +435,13 @@ def scratch_dir() -> Path:
 
 # The scratchpads this process created (`create_scratchpad`), by path: the
 # device and inode of each file, so an append lands on that file or nowhere,
-# and whether it is a sink the work-tree rule judges.
-_scratchpads: dict[str, tuple[int, int, bool]] = {}
+# whether it is a sink the work-tree rule judges, and a descriptor of the file
+# held open until `forget_scratchpad`. A device and inode name one file only
+# while it exists: once the last name and descriptor of a file are gone, the
+# file system may give its inode number to the next file made (ext4 does), so
+# a scratchpad removed and made again at its name could pass for the one this
+# process made. The held descriptor keeps the number taken.
+_scratchpads: dict[str, tuple[int, int, bool, int]] = {}
 
 
 def _scratchpad_name(name: str) -> str:
@@ -472,9 +477,9 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
     file it shares an inode with, a checkout's say. `name`
     is one file name and nothing more (`_scratchpad_name`), refused before
     anything is created: a separator or a `..` in it would reach out of the
-    checked folder. Its device and inode are kept, so `append_scratchpad`
-    writes to this file only. `forget_scratchpad` drops them when the
-    question is over.
+    checked folder. Its device and inode are kept, with a descriptor that
+    keeps them this file's, so `append_scratchpad` writes to this file only.
+    `forget_scratchpad` drops them, and closes it, when the question is over.
 
     `judged=False` is for the eval harness's results folder alone, whose
     output is out of ADR-032's scope until #209 (`EVAL_RESULTS_DIR`, inside
@@ -499,18 +504,26 @@ def create_scratchpad(folder: Path, name: str, truncate: bool = False,
         handle = os.open(name, flags, 0o600, dir_fd=directory)
         try:
             made = os.fstat(handle)
-        finally:
+        except BaseException:
             os.close(handle)
+            raise
     finally:
         os.close(directory)
     path = folder / name
-    _scratchpads[str(path)] = (made.st_dev, made.st_ino, judged)
+    forget_scratchpad(path)
+    _scratchpads[str(path)] = (made.st_dev, made.st_ino, judged, handle)
     return path
 
 
 def forget_scratchpad(path: Path) -> None:
-    """Drop what `create_scratchpad` kept about `path`: its question is over."""
-    _scratchpads.pop(str(path), None)
+    """Drop what `create_scratchpad` kept about `path`, and close the
+    descriptor it held: its question is over."""
+    known = _scratchpads.pop(str(path), None)
+    if known is not None:
+        try:
+            os.close(known[3])
+        except OSError:
+            pass
 
 
 def append_scratchpad(path: str | Path, text: str) -> None:
