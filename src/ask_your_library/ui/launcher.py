@@ -242,8 +242,9 @@ def scratch_dir() -> Path:
 
 # The chat database and the journal files SQLite keeps beside it.
 CHAT_DB_FILES = ("chat.db", "chat.db-wal", "chat.db-shm", "chat.db-journal")
-# The key that signs the server's login tokens, beside the chat database.
-AUTH_SECRET = "auth-secret"
+# The file that holds the key signing the server's login tokens, beside the
+# chat database (its name on disk stays `auth-secret`).
+SIGNER_FILE_NAME = "auth-secret"
 
 
 def refuse_work_tree() -> None:
@@ -272,7 +273,7 @@ def refuse_work_tree() -> None:
             raise
         raise home.WorkTreeRefusal(f"{error} It is the old default, the checkout's "
                                    f".chainlit/chat.db: {legacy_chat_db_move(legacy)}.") from None
-    for name in (*CHAT_DB_FILES, AUTH_SECRET):
+    for name in (*CHAT_DB_FILES, SIGNER_FILE_NAME):
         home.refuse_in_work_tree(chat / name, "chat")
     home.refuse_in_work_tree(scratch_dir(), "scratch")
 
@@ -289,7 +290,7 @@ def auth_secret(chat: Path) -> str:
     with O_NOFOLLOW, judged on its descriptor (a regular file with one name),
     and its mode set through the descriptor. A refusal is a RuntimeError with
     the sentence, naming no path that holds a protected value."""
-    path = Path(chat) / AUTH_SECRET
+    path = Path(chat) / SIGNER_FILE_NAME
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     try:
         made = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)

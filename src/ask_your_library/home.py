@@ -244,7 +244,7 @@ OVERRIDES = {
     "index": ("the index", "LIBRARY_DB_PATH",
               "; `--db` names another index for one command"),
     "scratch": ("the scratchpads", "ASK_SCRATCH_DIR", ""),
-    "chat": ("the web chat's database and auth secret", "AYL_CHAINLIT_DIR",
+    "chat": ("the web chat's database and sign-in file", "AYL_CHAINLIT_DIR",
              "; `--chat-db` names another chat database for one restore"),
     "backup": ("a backup", None, ""),
     "cards": ("the local cards", None, ""),

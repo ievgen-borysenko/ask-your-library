@@ -1142,7 +1142,7 @@ def test_chat_db_named_with_ayl_chainlit_dir_inside_a_work_tree_is_refused(tmp_p
     monkeypatch.setenv("AYL_CHAINLIT_DIR", str(repo / "ui" / ".chainlit"))
     with pytest.raises(home.WorkTreeRefusal) as refused:
         launcher.prepare("127.0.0.1", 8000)
-    assert "Set AYL_CHAINLIT_DIR to put the web chat's database and auth secret somewhere " \
+    assert "Set AYL_CHAINLIT_DIR to put the web chat's database and sign-in file somewhere " \
            "else" in str(refused.value)
     assert not (repo / "ui").exists(), "no config, no translation, nothing written"
 
