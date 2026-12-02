@@ -2237,6 +2237,27 @@ def test_the_licence_check_counts_a_folder_it_cannot_search_as_this_repository(l
     assert not home.in_repository(tmp_path / "open" / "card.md", main)
 
 
+def test_the_probes_fail_closed_where_pathlib_answers_false_to_every_error(locked, tmp_path,
+                                                                         monkeypatch):
+    """Found by CI on Python 3.14: from 3.14, `Path.exists`, `is_dir` and
+    `is_file` answer False to every OSError, PermissionError included, and
+    the work-tree and licence probes leaned on them raising it. Under a
+    folder that cannot be searched, `git_work_tree_of` then found no work
+    tree and `in_repository` said "not this repository": both failed open.
+    They now look with `os.stat` (`home._mode`). Here pathlib's predicates
+    answer as 3.14's do, so this holds on every version the suite runs on."""
+    monkeypatch.setattr(Path, "exists", lambda self, *a, **k: os.path.exists(self))
+    monkeypatch.setattr(Path, "is_dir", lambda self, *a, **k: os.path.isdir(self))
+    monkeypatch.setattr(Path, "is_file", lambda self, *a, **k: os.path.isfile(self))
+    assert not (locked / "sub" / ".git").exists(), "pathlib answers as 3.14's does"
+    assert home.git_work_tree_of(locked / "sub" / "scratch") is not None
+    main, linked = git_repository_with_a_linked_worktree(tmp_path)
+    for repository in (main, linked, work_tree(tmp_path / "plain")):
+        assert home.in_repository(locked, repository)
+        assert home.in_repository(locked / "sub" / "card.md", repository)
+    assert not home.in_repository(tmp_path / "open" / "card.md", main)
+
+
 def test_ayl_backup_and_ayl_restore_never_print_a_protected_value_in_a_path(
         built, tmp_path, capsys, canary):  # noqa: F811
     """Found by the re-review: the backup's and the restore's report lines and

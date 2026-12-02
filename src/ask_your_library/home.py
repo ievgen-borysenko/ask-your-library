@@ -42,6 +42,7 @@ does not track.
 import os
 import secrets
 import shlex
+import stat
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -83,6 +84,22 @@ def git_work_tree_of(path: Path) -> Path | None:
     return _work_tree_probe(path)[0]
 
 
+def _mode(path: Path) -> int | None:
+    """The `st_mode` of what `path` names, links followed, or None when nothing
+    is there (ENOENT, ENOTDIR). Every other error is raised — a folder on the
+    way that cannot be searched above all.
+
+    The work-tree and licence probes ask this instead of `Path.exists`,
+    `is_dir` or `is_file`: from Python 3.14 those answer False to EVERY
+    OSError (they became `os.path.exists` and its kin), so "could not look"
+    would read as "nothing there", and a `.git` under a folder with mode 000
+    would be no work tree at all."""
+    try:
+        return os.stat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 def _work_tree_probe(path: Path) -> tuple[Path | None, OSError | None]:
     """`(tree, unchecked)`: the work tree `git_work_tree_of` returns, and the
     error that stopped the walk when a `.git` could not be looked for.
@@ -96,7 +113,7 @@ def _work_tree_probe(path: Path) -> tuple[Path | None, OSError | None]:
     here = Path(path).resolve()
     for folder in (here, *here.parents):
         try:
-            if (folder / ".git").exists():
+            if _mode(folder / ".git") is not None:
                 return folder, None
         except OSError as error:
             return folder, error
@@ -132,9 +149,10 @@ def git_common_dir(tree: Path, strict: bool = False) -> Path | None:
     the caller that must fail closed (`in_repository`)."""
     marker = Path(tree) / ".git"
     try:
-        if marker.is_dir():
+        kind = _mode(marker)
+        if kind is not None and stat.S_ISDIR(kind):
             gitdir = marker
-        elif marker.is_file():
+        elif kind is not None and stat.S_ISREG(kind):
             held = _git_path_file(marker)
             if not held.startswith("gitdir: ") or held == "gitdir: ":
                 return None
@@ -142,7 +160,8 @@ def git_common_dir(tree: Path, strict: bool = False) -> Path | None:
         else:
             return None
         common = gitdir / "commondir"
-        if common.is_file():
+        kind = _mode(common)
+        if kind is not None and stat.S_ISREG(kind):
             return (gitdir / _git_path_file(common)).resolve()
         return gitdir.resolve()
     except OSError as error:
@@ -194,7 +213,7 @@ def in_repository(path: Path, repository: Path) -> bool:
                 continue
             if here == root:
                 return True
-            if ours is not None and (folder / ".git").exists():
+            if ours is not None and _mode(folder / ".git") is not None:
                 theirs = git_common_dir(folder, strict=True)
                 if theirs is not None and _identity(theirs) == ours:
                     return True
