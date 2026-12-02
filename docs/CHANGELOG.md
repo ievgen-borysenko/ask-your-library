@@ -24,7 +24,8 @@
   follows one. Read commands are refused too: `ayl ask`,
   `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared check
   (`home.refuse_in_work_tree`) does it everywhere, and refuses a path under a folder it cannot
-  search as one it could not check; the refusal names the variable that moves that
+  search as one it could not check (it looks with `os.stat`: from Python 3.14 `Path.exists`
+  answers False there, which would read as "no work tree"); the refusal names the variable that moves that
   one kind of file (`LIBRARY_DB_PATH`, `ASK_SCRATCH_DIR`, `AYL_CHAINLIT_DIR`) and the one override,
   `AYL_ALLOW_WORK_TREE=1` (exactly `1`; read through the usual precedence, per call), which lets
   every sink through with one stderr line per process and kind, never at `--help`. An old
@@ -40,7 +41,9 @@
   [upgrading](upgrading.md#from-05x-to-060) has the moves. No file is written by opening a name
   that is already there: the demo cache's prepared texts, downloads and audio, a restored chat
   database and a scratchpad whose name is reused are each a new file renamed over the name, so a
-  hard link at a name leaves the file it shares an inode with as it was. The restored chat
+  hard link at a name leaves the file it shares an inode with as it was; a scratchpad's descriptor
+  is held while its question runs, so a file made again at its name cannot be given its inode
+  number and pass for it. The restored chat
   database is published through its folder judged when it is written, not when the restore
   began; the ingest lock file and the web chat's auth secret are opened without following a link
   and refused when they have a second name; a backup judges the chat database's journal files
