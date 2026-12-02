@@ -33,6 +33,7 @@ from .config import (CHAPTER_HIT_CHARS, CHAPTER_SCAN_CHARS, LLM_TIMEOUT_S,
                      MAX_CLARIFY_CANDIDATES, MAX_DROPPED_STREAK, MAX_EMPTY_STREAK, MAX_STEPS,
                      SEARCH_HIT_CHARS)
 from .coverage import coverage_probe
+from .home import WorkTreeRefusal, append_scratchpad
 from .i18n import t
 from .library import (HEAD_MARKER_PREFIX, BookEntry, card_slots, chapter_is_cut, list_books,
                       read_chapter, search_both)
@@ -723,25 +724,26 @@ def act(state: AgentState) -> dict:
     # or a lone surrogate in the model's query or `looking_for`, is a warning
     # and not a failed step — the log is for humans, the step is the run's.
     def write_scratch() -> None:
-        with open(state["scratchpad_path"], "a", encoding="utf-8", errors="replace") as f:
-            f.write(f"\n## step {step}: {strip_control_chars(state['current_query'])}\n"
-                    f"{strip_control_chars(empty_read_note)}")
-            if withheld:
-                # Named here and nowhere else: no state channel and no event
-                # key carries them, so a run's events are the events they were.
-                f.write("[cards not shown again: "
-                        + "; ".join(f"{h['book']} | {h['section']}" for h in withheld) + "]\n")
-            if window is not None:
-                looking_for = (f'"{window["looking_for"]}"' if window["looking_for"]
-                               else "(none: head of the chapter)")
-                f.write(f"[chapter window: {window['book']} | {window['section']} | characters "
-                        f"{window['start']}-{window['end']} of {window['section_chars']} "
-                        f"(scanned {window['scanned_chars']}) | looking_for {looking_for}]\n")
-            for h in hits:
-                # score = RRF, distance only exists on hits from the vector list.
-                f.write(f"<<<hit>>> {h['hit_id']} | {h['book']} | {h['section']} | {h['corpus']} | "
-                        f"rrf {h.get('score', '?')} | dist {h.get('distance', '-')}\n")
-                f.write(f"{h['text'][:limit]}\n")
+        parts = [f"\n## step {step}: {strip_control_chars(state['current_query'])}\n"
+                 f"{strip_control_chars(empty_read_note)}"]
+        if withheld:
+            # Named here and nowhere else: no state channel and no event
+            # key carries them, so a run's events are the events they were.
+            parts.append("[cards not shown again: "
+                         + "; ".join(f"{h['book']} | {h['section']}" for h in withheld) + "]\n")
+        if window is not None:
+            looking_for = (f'"{window["looking_for"]}"' if window["looking_for"]
+                           else "(none: head of the chapter)")
+            parts.append(f"[chapter window: {window['book']} | {window['section']} | characters "
+                         f"{window['start']}-{window['end']} of {window['section_chars']} "
+                         f"(scanned {window['scanned_chars']}) | looking_for {looking_for}]\n")
+        for h in hits:
+            # score = RRF, distance only exists on hits from the vector list.
+            parts.append(f"<<<hit>>> {h['hit_id']} | {h['book']} | {h['section']} | {h['corpus']} | "
+                         f"rrf {h.get('score', '?')} | dist {h.get('distance', '-')}\n")
+            parts.append(f"{h['text'][:limit]}\n")
+        # Judged where it lands, onto the file the question created only.
+        append_scratchpad(state["scratchpad_path"], "".join(parts))
     _best_effort(state["scratchpad_path"], write_scratch)
 
     update = {"hits": hits, "hits_log": new_log, "steps_taken": step,
@@ -772,12 +774,15 @@ def _encodable(text: str) -> str:
 
 def _best_effort(path: str, write) -> None:
     """Run one write of the #81 log, which must never cost the step it
-    describes: a scratch directory that vanished or went read-only, or text the
-    file cannot encode, is a warning in the server log, said once per file, and
-    the node returns exactly what it would have returned without the log."""
+    describes: a scratch directory that vanished or went read-only, text the
+    file cannot encode, or a scratchpad refused where it would now land
+    (`home.append_scratchpad`: no longer the file the question created, or
+    inside a git work tree) is a warning in the server log, said once per
+    file, and the node returns exactly what it would have returned without
+    the log."""
     try:
         write()
-    except (OSError, UnicodeError) as error:
+    except (OSError, UnicodeError, WorkTreeRefusal) as error:
         if path not in _LOG_FAILED:
             _LOG_FAILED.add(path)
             log.warning("scratchpad log not written (%s: %s); the run goes on without it",
@@ -815,10 +820,7 @@ def _log_observed(state: AgentState, kept: list[dict], dropped=(), filtered=(),
                   f"quote: \"{s(e['quote'])}\""]
     text = _encodable("\n".join(lines) + "\n")
 
-    def write() -> None:
-        with open(path, "a", encoding="utf-8", errors="replace") as f:
-            f.write(text)
-    _best_effort(path, write)
+    _best_effort(path, lambda: append_scratchpad(path, text))
 
 
 def observe(state: AgentState) -> dict:

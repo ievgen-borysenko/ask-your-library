@@ -617,10 +617,10 @@ CONFIG_PY = REPO / "src" / "ask_your_library" / "config.py"
 # own, and a reader does not care which file it is in — only that something in
 # this tree acts on the name.
 SOURCE_ROOTS = ("src", "eval", "scripts")
-# config.py wraps os.environ in three helpers that all take the variable name
+# config.py wraps os.environ in four helpers that all take the variable name
 # first, so a read through one of them is a read. The list is pinned rather than
-# guessed, and the test below fails if config.py grows a fourth.
-CONFIG_HELPERS = ("_env", "_positive_int", "_non_negative_int")
+# guessed, and the test below fails if config.py grows a fifth.
+CONFIG_HELPERS = ("_env", "_number", "_positive_int", "_non_negative_int")
 # The attributes of os.environ that read (or seed) a name.
 ENVIRON_METHODS = ("get", "setdefault", "pop")
 
@@ -637,6 +637,10 @@ SETTINGS_READ_OUTSIDE_THIS_TREE = {
     "LANGSMITH_TRACING": "read by the LangSmith SDK (the legacy flag)",
     "LANGSMITH_TRACING_V2": "read by the LangSmith SDK, which takes precedence over LANGCHAIN_*",
     "OLLAMA_CONTEXT_LENGTH": "read by the Ollama server, which decides the context window",
+    "TOKENIZERS_PARALLELISM": "read by Hugging Face's tokenizers; named as a switch that only "
+                              "looks like a credential (`protected.NOT_SECRET_NAMES`)",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "read by huggingface_hub; named as a switch that only "
+                                     "looks like a credential (`protected.NOT_SECRET_NAMES`)",
 }
 
 

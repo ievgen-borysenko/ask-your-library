@@ -75,7 +75,8 @@ changes nothing and says so:
    you only), unless that file already exists or the project's `.env` already sets
    `LLM_BACKEND` or `EMBED_BACKEND`; a `.env` that sets neither does not stop it. It is read
    beneath exported variables and the project's `.env` ([configuration](configuration.md)).
-5. **Libraries** — names your index (`~/AskYourLibrary/index`) and what `ayl add` puts in it. An
+5. **Libraries** — names your index (`~/AskYourLibrary/index`) and what `ayl add` puts in it,
+   and refuses it when it is inside a git work tree, whatever path names it. An
    index or chat history an earlier version kept in the clone is reported with the commands that
    move it ([upgrading](upgrading.md#the-index-moved-to-ayl_homeindex)); nothing is moved for you,
    and no second index is built beside it.
@@ -141,9 +142,11 @@ nobody graded the answers, and no hosted run is paired with it; the qualified co
 [Known limits](known-limits.md).
 
 Your index is `~/AskYourLibrary/index` — `$AYL_HOME/index`, outside the clone — and
-`LIBRARY_DB_PATH` puts it anywhere else ([configuration](configuration.md)); an index an earlier
-version built in the clone's `data/lancedb` is read where it is until 0.6.0
-([upgrading](upgrading.md#the-index-moved-to-ayl_homeindex)). Adding books is
+`LIBRARY_DB_PATH` puts it anywhere else outside a repository ([configuration](configuration.md)):
+an index, a scratchpad or a chat database inside a git work tree is refused, whatever names it,
+unless `AYL_ALLOW_WORK_TREE=1`. An index an earlier version built in the clone's `data/lancedb` is
+therefore refused too, with the commands that move it
+([upgrading](upgrading.md#from-05x-to-060)). Adding books is
 [Add your own books](add-your-own-books.md); `ayl doctor` reports whether the index and its book
 ledger agree.
 

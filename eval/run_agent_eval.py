@@ -517,9 +517,13 @@ def run_one(graph, item: dict, attempt: int = 1) -> dict:
         steps_log.append(f"clarify: {question_to_user}")
         return auto_clarify_reply(item)
 
+    # Unjudged by the work-tree rule, as before the runner checked every
+    # scratchpad: the harness's output is out of ADR-032's scope until #209,
+    # which makes it a sink and removes this argument.
     result = run_question(graph, item["question"], history=[], scratch_dir=RESULTS_DIR,
                           on_event=on_event, on_clarify=on_clarify,
-                          scratchpad_name=f"scratch-{item['id']}{suffix}.md")
+                          scratchpad_name=f"scratch-{item['id']}{suffix}.md",
+                          scratch_is_a_sink=False)
     if result.failure is not None:
         # `is not None`, not truthiness: an exception class may define __bool__
         # or __len__, and a falsy one would be replaced here by a stand-in that

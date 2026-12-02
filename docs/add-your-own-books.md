@@ -17,6 +17,11 @@ default. A prefix such as `LIBRARY_DB_PATH=~/ayl-index` on every one of them, th
 included, builds and reads a second index in a folder of its own instead; a plain `ayl ask` does
 not see it. The demo library `ayl init --demo` builds is a separate index beside it,
 so your books and the classics are never mixed unless you point `ayl add` at the demo's folder.
+Wherever an index is — the default, `LIBRARY_DB_PATH` or `--db` — every command refuses it inside a
+git work tree (a folder with a `.git` in it or above it), because the index holds your books' full
+text and one `git add` would commit it; a backup's destination likewise. Keep your indexes outside
+any repository, or set `AYL_ALLOW_WORK_TREE=1` to keep one in a work tree on purpose
+([ADR-032](adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override)).
 
 `ayl add`, `ayl doctor`, `ayl backup` and `ayl restore` are one program under four verbs. Each
 verb's own `--help` lists what it takes; `ayl add --help` lists everything the ingest command
@@ -427,8 +432,8 @@ started.
 ## More than one library
 
 `LIBRARY_DB_PATH` is a whole index, not a filter, so a second shelf is a second directory and
-nothing else. Point it somewhere new, add a folder, and every command — `ayl add`, `ayl doctor`,
-`ayl ask`, the web UI, the eval runner — answers from that library alone:
+nothing else. Point it somewhere new (outside any repository), add a folder, and every command —
+`ayl add`, `ayl doctor`, `ayl ask`, the web UI, the eval runner — answers from that library alone:
 
 ```bash
 LIBRARY_DB_PATH=~/ayl-tech uv run ayl add ~/engineering-books

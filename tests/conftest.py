@@ -79,8 +79,9 @@ DEFAULTS = {
     # the web chat's app root and chat database, the local cards. Unpinned, the
     # suite would read and write the developer's real ~/AskYourLibrary. The
     # same shape as the index above: absolute, under the system temp dir (not
-    # inside any git work tree, which `home.private_dir` would refuse), and
-    # per-process.
+    # inside any git work tree, which every write sink refuses, ADR-032), and
+    # per-process. The index pin above and the chat pin below are outside any
+    # work tree for the same reason: the suite runs without the override.
     "AYL_HOME": os.path.join(tempfile.gettempdir(), f"ayl-tests-home-{os.getpid()}"),
     # The web chat's database and auth secret. Unset, `launcher.chainlit_dir`
     # reads a checkout's `.chainlit/chat.db` where it is (ADR-026) — and the
@@ -109,9 +110,12 @@ TRACING_OFF = {"LANGCHAIN_TRACING_V2": "false", "LANGSMITH_TRACING_V2": "false",
 # CHAINLIT_HOST is added to the web chat's trusted-host list at its import, so
 # a developer who exports one would be running the whole suite against a server
 # that answers to a name no test named — test_a_foreign_host_header_is_refused
-# is the one that notices. Every reader treats blank as unset.
+# is the one that notices. AYL_ALLOW_WORK_TREE is here for the same reason: a
+# developer who exported it would see every work-tree refusal pass, and the
+# tests that prove the refusals would prove the override instead. Every reader
+# treats blank as unset.
 BLANKED = ("OPENROUTER_API_KEY", "LANGCHAIN_API_KEY", "LANGSMITH_API_KEY", "OPENROUTER_ENV_FILE",
-           "CHAINLIT_HOST", "CHAINLIT_PORT")
+           "CHAINLIT_HOST", "CHAINLIT_PORT", "AYL_ALLOW_WORK_TREE")
 
 
 # The two DEFAULTS that are ASSIGNED rather than defaulted. Everything else in

@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from ask_your_library import home
 from ask_your_library.ingest import backup
 from ask_your_library.ui import launcher
 
@@ -57,15 +58,21 @@ def test_the_app_root_is_the_directory_above_ayl_chainlit_dir(monkeypatch, tmp_p
     assert launcher.app_root() == (tmp_path / "state").resolve()
 
 
-def test_a_home_inside_a_checkout_still_starts_the_web_chat(monkeypatch, tmp_path):
-    """`home.private_dir` refuses a folder inside a git work tree, and rightly:
-    it guards what may never be shared. Nothing written here is that — a
-    config rendered from this package, Chainlit's own en-US.json, a welcome
-    page that is in the repository — so a reader whose AYL_HOME happens to sit
-    in a checkout gets a web chat, not a refusal."""
+def test_a_home_inside_a_checkout_does_not_start_the_web_chat_without_the_override(
+        monkeypatch, tmp_path):
+    """The files this module writes are not the reader's text, but the chat
+    database beside them is — every question, and answers quoting the reader's
+    own books. Until ADR-032 a home inside a checkout still got a web chat;
+    now nothing is prepared there unless AYL_ALLOW_WORK_TREE=1, and then the
+    app root is the one it always was."""
     (tmp_path / ".git").mkdir()
     monkeypatch.delenv("AYL_CHAINLIT_DIR", raising=False)
+    monkeypatch.setattr(launcher, "REPO_ROOT", "")
     monkeypatch.setattr("ask_your_library.config.AYL_HOME", tmp_path / "home")
+    with pytest.raises(home.WorkTreeRefusal, match="inside the git work tree"):
+        launcher.prepare("127.0.0.1", 8000)
+    assert not (tmp_path / "home").exists()
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
     root = launcher.prepare("127.0.0.1", 8000)
     assert root == (tmp_path / "home" / "ui").resolve()
     assert written_config(root)["features"]["unsafe_allow_html"] is True
@@ -132,6 +139,22 @@ def test_an_ipv6_literal_is_refused_because_the_host_check_cannot_match_one(root
         launcher.prepare(wildcard, 8000)
         assert written_config(root)["project"]["allow_origins"] == ["http://localhost:8000",
                                                                     "http://127.0.0.1:8000"]
+
+
+def test_a_refused_host_is_never_echoed():
+    """Found by the re-review: both refusals printed the value given with
+    --host or CHAINLIT_HOST, which is the reader's to set and may be
+    anything — a `.env` may interpolate a key into it. A refused host is now
+    named by its setting alone, never by its value."""
+    import secrets
+
+    token = secrets.token_hex(4)
+    for refused_host in (f"cnry{token}..not-a-name", f"fd00::{token[:4]}"):
+        with pytest.raises(SystemExit) as refused:
+            launcher.checked_host(refused_host)
+        message = str(refused.value.code)
+        assert refused_host not in message and token not in message
+        assert "--host / CHAINLIT_HOST" in message
 
 
 def test_a_host_is_lowercased_because_the_check_that_reads_it_compares_exactly(root):

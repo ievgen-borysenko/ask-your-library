@@ -362,17 +362,18 @@ def test_the_local_cards_folder_is_under_ayl_home(tmp_path, monkeypatch):
 def test_local_cards_are_refused_when_ayl_home_is_inside_a_git_work_tree(tmp_path, monkeypatch):
     """An AYL_HOME inside a git work tree — any repository, this checkout above
     all — is where one `git add` would commit what may never be shared, so no
-    local card is written there."""
+    local card is written there. Inside this repository the licence rule is
+    what refuses it, first (ADR-032: the override does not reach it)."""
     other = tmp_path / "some-repo"
     (other / ".git").mkdir(parents=True)
-    homes = [other / "ayl"]
+    homes = [(other / "ayl", "inside the git work tree")]
     if (REPO / ".git").exists():
-        homes.append(REPO / "corpus-tech" / "private")
-    for home in homes:
+        homes.append((REPO / "corpus-tech" / "private", "the licence boundary is the repository"))
+    for home, refusal in homes:
         monkeypatch.setattr(config, "AYL_HOME", home)
-        with pytest.raises(RuntimeError, match="inside the git work tree"):
+        with pytest.raises(RuntimeError, match=refusal):
             shelf.local_cards_dir()
-        with pytest.raises(RuntimeError, match="inside the git work tree"):
+        with pytest.raises(RuntimeError, match=refusal):
             shelf.card_dir(dict(WORK, cards="local"))
 
 
@@ -1035,10 +1036,12 @@ def test_a_no_derivatives_card_is_not_built_when_ayl_home_is_in_a_repository(car
     """The refusal comes before the model is called and before anything is
     written: the work's text never leaves for a card that could not be kept."""
     monkeypatch.setattr(config, "AYL_HOME", REPO / "corpus-tech" / "private")
+    refusal = "the licence boundary is the repository"
     if not (REPO / ".git").exists():
         (card_shelf.root / "repo" / ".git").mkdir(parents=True)
         monkeypatch.setattr(config, "AYL_HOME", card_shelf.root / "repo" / "ayl")
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+        refusal = "inside the git work tree"
+    with pytest.raises(RuntimeError, match=refusal):
         build(card_shelf, entries=(ND_LOCAL,), works_in_manifest=(ND_LOCAL,))
     assert not card_shelf.calls
     assert not (REPO / "corpus-tech" / "private").exists()
@@ -1307,7 +1310,7 @@ def test_cards_dir_takes_a_folder_under_the_home_directory(monkeypatch, tmp_path
     ingest = load_ingest("ingest_demo_corpus_home")
     seen = {}
     monkeypatch.setattr(ingest, "ingest_cards_table",
-                        lambda backend, dirs: seen.setdefault("dirs", dirs))
+                        lambda backend, dirs, index=None: seen.setdefault("dirs", dirs))
     monkeypatch.setattr(ingest, "ingest_lock", lambda *args, **kwargs: contextlib.nullcontext())
     monkeypatch.setattr(sys, "argv", ["ingest_demo_corpus.py", "--stage", "cards",
                                       "--cards-dir", "corpus-tech/cards",

@@ -48,11 +48,13 @@ is one user, one machine, and the failure it is built for is the ordinary one:
 a second `ayl-add` in another terminal, or a backup taken while the first runs.
 """
 import contextlib
+import errno
 import fcntl
 import json
 import logging
 import os
 import socket
+import stat
 import time
 from pathlib import Path
 
@@ -73,6 +75,13 @@ _held: dict[Path, int] = {}
 
 class IngestBusy(RuntimeError):
     """Something else is writing this index. One readable line, not a traceback."""
+
+
+class NotALockFile(IngestBusy):
+    """The lock's name is a link, or one of several names of a file, so taking
+    it would truncate and write a file this program never made — a checkout's,
+    say. Refused before anything is written to it; an `IngestBusy`, so every
+    caller reports it in the same one line."""
 
 
 def lock_path(db_path: Path | str) -> Path:
@@ -133,7 +142,25 @@ def busy_message(db_path: Path | str, info: dict, doing: str) -> str:
         # the share's to implement, and some do not.
         line += (f" It is held from {host}, so {lock_path(db_path)} is on a shared volume; "
                  f"whether that volume enforces this lock at all is the volume's own business.")
-    return line
+    # Judged whole: the index's path, and the holder's command, which names
+    # the folder `ayl add` was given (`home.screened`'s rule). Imported here,
+    # so taking a lock loads no configuration; only a refusal does.
+    from ..home import HIDDEN, screened
+    return screened(line, f"refusing to {doing} the index ({HIDDEN}): an ingest is writing it. "
+                    f"Wait for it to finish; the lock is released the moment that process "
+                    f"ends.", db_path, line, kind="index")
+
+
+def not_a_lock_file(db_path: Path | str, path: Path, why: str, doing: str) -> str:
+    """The refusal of a lock file that is not this program's to write, judged
+    whole like `busy_message`."""
+    tail = (f"{why}, so taking the lock would write into a file this program never made. "
+            f"Remove that entry (the link or the extra name, not what it points to) and run "
+            f"the command again. Nothing was written.")
+    from ..home import HIDDEN, screened
+    return screened(f"refusing to {doing} {db_path}: its lock file {path} {tail}",
+                    f"refusing to {doing} the index ({HIDDEN}): its lock file {tail}",
+                    db_path, path, kind="index")
 
 
 def _payload(command: str) -> bytes:
@@ -149,7 +176,13 @@ def acquire(db_path: Path | str, command: str = "", doing: str = "write") -> Pat
     not there and changes nothing if it is — the file's existence carries no
     meaning at all, so there is no race between creating it and locking it. The
     payload is written only after the lock is held, which is why nothing can
-    read a half-written one and act on it."""
+    read a half-written one and act on it.
+
+    The lock file is truncated and written, so it must be the lock file and
+    nothing else: opened without following a link at its name (O_NOFOLLOW),
+    and refused (`NotALockFile`) when it is no regular file or has another
+    name too (`st_nlink > 1`, a hard link to a file elsewhere), both before
+    the lock is taken and before anything is written to it."""
     path = lock_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # A fresh descriptor every time, including from a process that already holds
@@ -157,7 +190,18 @@ def acquire(db_path: Path | str, command: str = "", doing: str = "write") -> Pat
     # is refused exactly as another process would be. That is the honest answer
     # — nothing in this codebase nests one lock inside another — and it is also
     # what lets the contention be exercised without spawning a process.
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as error:
+        if error.errno != errno.ELOOP:
+            raise
+        raise NotALockFile(not_a_lock_file(db_path, path, "is a link", doing)) from None
+    held = os.fstat(fd)
+    if not stat.S_ISREG(held.st_mode) or held.st_nlink > 1:
+        os.close(fd)
+        why = "is not a regular file" if not stat.S_ISREG(held.st_mode) else (
+            "has another name too (a hard link to a file elsewhere)")
+        raise NotALockFile(not_a_lock_file(db_path, path, why, doing))
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:

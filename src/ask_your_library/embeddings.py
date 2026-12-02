@@ -139,4 +139,6 @@ def get_embedder(backend: str):
         return OllamaEmbedder()
     if backend == "openrouter":
         return OpenRouterEmbedder()
-    raise ValueError(f"unknown embedding backend: {backend!r} (expected ollama or openrouter)")
+    # Named without its value: EMBED_BACKEND may hold anything a `.env`
+    # interpolated into it, a key included.
+    raise ValueError("unknown embedding backend (not shown): expected ollama or openrouter")

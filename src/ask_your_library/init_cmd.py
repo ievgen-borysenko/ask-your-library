@@ -35,7 +35,6 @@ file written, no index opened that does not already exist.
 import argparse
 import importlib.util
 import os
-import shlex
 import subprocess
 import sys
 import textwrap
@@ -45,7 +44,7 @@ import lancedb
 import yaml
 from dotenv import dotenv_values
 
-from . import config, dataflow, home, ollama, preflight
+from . import config, dataflow, home, ollama, preflight, protected
 from .bookkey import book_key
 from .cli import package_version, say
 from .embeddings import OllamaEmbedder, OpenRouterEmbedder
@@ -91,14 +90,13 @@ MODE_LINE = {"local": "local — Ollama answers and embeds on this machine; no a
              # passage of the library goes.
              "custom": "neither mode `ayl init` writes — {llm} answers, OpenRouter embeds: "
                        "every passage of the library is sent there (a key, billed)"}
-# The values config.py accepts for each switch, and whether a blank value means
-# the default there: LLM_BACKEND is read through `_env` (blank is the default),
-# EMBED_BACKEND with `os.environ.get` (blank is a blank backend, which no
-# embedder answers to). Checked before any step, like config.py's own refusal
-# of a bad LLM_BACKEND — which stops the import before `ayl init` can run —
-# because a typo in EMBED_BACKEND passes the import and fails only at the
-# first `ayl add` or question.
-BACKENDS = ("ollama", "openrouter")
+# Whether a blank value of each switch means the default in config.py, which
+# accepts `config.BACKENDS` for both: LLM_BACKEND is read through `_env` (blank
+# is the default), EMBED_BACKEND with `os.environ.get` (blank is a blank
+# backend, which no embedder answers to). config.py refuses a bad value of
+# either at import, before `ayl init` can run; `switch_problems` holds the same
+# rule over the environment as the run finds it, and names where the value
+# came from.
 BLANK_IS_DEFAULT = {"LLM_BACKEND": True, "EMBED_BACKEND": False}
 
 # How long the demo build takes, said before the question. The whole corpus is
@@ -123,8 +121,7 @@ CATALOGUE_QUESTION = _T["starter_catalog"]["en"]
 # the data is kept.
 RESOLVED = (*dataflow.DATA_FLOW_VARS, "OLLAMA_LLM_MODEL", "OLLAMA_EMBED_MODEL",
             "ORCHESTRATOR_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_ENV_FILE",
-            "LIBRARY_DB_PATH", "AYL_HOME")
-SECRET_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+            "LIBRARY_DB_PATH", "AYL_HOME", home.ALLOW_WORK_TREE)
 
 
 # --- printing -------------------------------------------------------------------
@@ -147,7 +144,22 @@ def problem(text: str) -> None:
 
 
 def quoted(path: Path) -> str:
-    return shlex.quote(str(path))
+    """A path in a command the reader copies: shell-quoted, or a line that does
+    not parse when the path holds a protected value (`home.shown_quoted`)."""
+    return home.shown_quoted(path)
+
+
+def named_path(path: Path) -> str:
+    """A path a line of this command names: as it is, unless it, or the raw
+    AYL_HOME or LIBRARY_DB_PATH, holds a protected value (`home.shown_path`)."""
+    return home.shown_path(path)
+
+
+def write_failure(error: Exception) -> str:
+    """An error writing the configuration file, as a line: an OSError carries
+    the file name, so the whole text is judged by the same rule."""
+    return home.screened(str(error), f"the configuration file could not be written "
+                         f"({home.NOT_SHOWN})", str(error), kind=None)
 
 
 # --- the parser -----------------------------------------------------------------
@@ -207,15 +219,18 @@ def existing_configuration() -> Path | None:
     return config.HOME_CONFIG if config.HOME_CONFIG.is_file() else None
 
 
-def described(path: Path) -> str:
+def described(path: Path, screened: bool = True) -> str:
     """A configuration file, named — and said to be outside this checkout when
     it is a `.env` that is: a `.env` the reader did not expect to be read is
-    the one worth pointing at."""
+    the one worth pointing at. Named through `home.shown_path`, unless the
+    caller judges the whole line itself (`screened=False`: the header of
+    `--print-env-resolution`, which goes through `held_back`)."""
+    named = home.shown_path(path, None) if screened else str(path)
     if path == config.HOME_CONFIG:
-        return str(path)
+        return named
     if REPO_ROOT and Path(path).resolve().is_relative_to(Path(REPO_ROOT).resolve()):
-        return str(path)
-    return f"{path} (a .env outside this checkout)" if REPO_ROOT else f"{path} (a .env)"
+        return named
+    return f"{named} (a .env outside this checkout)" if REPO_ROOT else f"{named} (a .env)"
 
 
 def mode_of(llm_backend: str, embed_backend: str) -> str:
@@ -230,17 +245,22 @@ def mode_of(llm_backend: str, embed_backend: str) -> str:
 
 def switch_problems() -> list[str]:
     """Each mode switch whose value config.py would not run with, named with
-    its value, where it came from and what it may be."""
+    where it came from and what it may be — not with the value itself, which
+    a `.env` may have interpolated from anything, a key included."""
     found = []
     for name in SWITCHES:
         raw = os.environ.get(name)
         if raw is None or (BLANK_IS_DEFAULT[name] and not raw.strip()):
             continue
-        if raw not in BACKENDS:
-            found.append(f"{name}={raw!r} [{config.setting_source(name)}] is not a backend: "
-                         f"it must be one of {', '.join(BACKENDS)}"
-                         + ("" if BLANK_IS_DEFAULT[name] else " (blank is not the default "
-                            "for this one)"))
+        if raw not in config.BACKENDS:
+            allowed = (f"it must be one of {', '.join(config.BACKENDS)}, and the value set is "
+                       f"neither (not shown)" + ("" if BLANK_IS_DEFAULT[name] else
+                                                 " (blank is not the default for this one)"))
+            source = config.setting_source(name)
+            found.append(held_back(f"{name} [{source}] is not a backend: {allowed}",
+                                   f"{name} is not a backend: {allowed}; where it was set is "
+                                   f"not shown either, as it holds a protected value",
+                                   made_from=path_settings(source)))
     return found
 
 
@@ -449,6 +469,17 @@ def legacy_indexes() -> list[tuple[Path, str]]:
     return found
 
 
+def opens_here(index: Path) -> bool:
+    """Whether this run may open `index` at all: not when it lies inside a git
+    work tree without the override (`config.refuse_index_in_work_tree`), the
+    rule every command applies before it connects to an index."""
+    try:
+        config.refuse_index_in_work_tree(index)
+    except RuntimeError:
+        return False
+    return True
+
+
 def ask(question: str) -> bool:
     """The one question `ayl init` asks; an empty answer is the default."""
     try:
@@ -463,28 +494,92 @@ def ask(question: str) -> bool:
 
 # --- --print-env-resolution -----------------------------------------------------
 
+def path_settings(source: str) -> tuple[str, ...]:
+    """The settings the path in a source label is made from: AYL_HOME for the
+    `config.env` one; none for `exported`, `default` or the project's `.env`,
+    which is found from the working directory."""
+    return ("AYL_HOME",) if source == str(config.HOME_CONFIG) else ()
+
+
+def held_back(line: str, instead: str, made_from: tuple[str, ...] = ()) -> str:
+    """The one gate every line of `--print-env-resolution` goes through:
+    `line` as it is when it holds the value of no protected variable — one
+    whose NAME carries a part of `protected.NAME_PARTS`, whatever row it is
+    in — and otherwise `instead`, a constant that names only the setting.
+    The rule is `protected.holds_protected`, the one `config` judges the paths
+    in its import-time errors by: a protected value of any length, looked for
+    anywhere in the line and in the raw values it was made from, so a PIN is
+    found joined to a folder's name or to an interpolated model name
+    (`model8zQ`). Only variables named in `protected.NOT_SECRET_NAMES` —
+    switches such as `TOKENIZERS_PARALLELISM` — are not protected; no value
+    is exempt by what it looks like. The accepted cost: a one- to
+    three-character protected value turns up in many lines by chance, and
+    every such line is hidden — which hides rows and never prints a value.
+
+    It compares and nothing else: no protected value is returned, kept or
+    substituted into anything, so a value that turns up in an unexpected
+    place — interpolated by a `.env` into a model name, or into AYL_HOME and
+    so into the path of the `config.env` a row names as its source — hides
+    the whole line rather than a part someone thought of.
+
+    A line is judged by what it prints AND by the raw value of every setting
+    it was made from (`made_from`, read from the environment here), because
+    the printed form is not the value as set: a URL is cut to its scheme and
+    host, and a path is normalised (`//` and `/./` collapsed, a trailing `/.`
+    dropped, `..` resolved). Either can print part of a protected value that
+    the line no longer holds whole; the raw value still holds all of it."""
+    raw = tuple(os.environ.get(setting) or "" for setting in made_from)
+    return instead if protected.holds_protected((line, *raw)) else line
+
+
 def print_env_resolution() -> int:
-    project = (described(config.PROJECT_ENV) if config.PROJECT_ENV is not None
+    """Where each setting came from, and its value — never a protected one.
+    A protected variable's own row says only that it is set and how long it
+    is, and the override's only the state the check reads; every line, those
+    included, then goes through `held_back`, which prints it unchanged or
+    replaces it whole with a line naming the setting. Each line names to it
+    the settings it was made from (`made_from`): a row whose value is printed
+    in any form, its own setting; a `config.env` source label, the header and
+    the index of the closing line, the settings their paths come from."""
+    project = (described(config.PROJECT_ENV, screened=False) if config.PROJECT_ENV is not None
                else "the project's .env (none found)")
-    say("Where each setting comes from, highest first: exported, then "
-        f"{project}, then "
-        f"{config.HOME_CONFIG}{'' if config.HOME_CONFIG.is_file() else ' (absent)'}, "
-        f"then the default.")
+    say(held_back("Where each setting comes from, highest first: exported, then "
+                  f"{project}, then "
+                  f"{config.HOME_CONFIG}{'' if config.HOME_CONFIG.is_file() else ' (absent)'}, "
+                  f"then the default.",
+                  "Where each setting comes from: <line not shown: it holds a protected value>",
+                  made_from=("AYL_HOME",)))
     for name in RESOLVED:
         value = os.environ.get(name)
+        # The setting's own value is judged only when the row prints it in
+        # some form: a protected row prints its length, the override's its
+        # state, and judging those by their own value would hide every one.
+        printed = ()
         if value is None:
             shown = "(unset)"
-        elif any(part in name for part in SECRET_PARTS):
+        elif name == home.ALLOW_WORK_TREE:
+            # Only the state the check reads, never the value: a `.env` may
+            # interpolate it from anything (`${...}`).
+            shown = "1 (set)" if home.work_tree_allowed() else "ignored: not 1"
+        elif protected.is_protected_name(name):
             shown = f"<set, {len(value)} chars>" if value else "(blank)"
         elif name in dataflow.ENDPOINT_VARS:
-            shown = dataflow.shown_url(value) if value else "(blank)"
+            shown, printed = (dataflow.shown_url(value) if value else "(blank)"), (name,)
         else:
             # Not a URL (a model name, a path, a flag): as it is, unless it
             # holds an @, which no value of these needs.
-            shown = dataflow.NOT_SHOWN if "@" in value else value
-        say(f"  {name}={shown}  [{config.setting_source(name)}]")
-    say(f"  -> answering: {config.LLM_BACKEND}, embeddings: {config.EMBED_BACKEND}, "
-        f"index: {config.DB_PATH} ({config.DB_CHOICE.reason})")
+            shown, printed = (dataflow.NOT_SHOWN if "@" in value else value), (name,)
+        source = config.setting_source(name)
+        say(held_back(f"  {name}={shown}  [{source}]",
+                      f"  {name}: <row not shown: it holds a protected value>",
+                      made_from=printed + path_settings(source)))
+    index = str(config.DB_PATH)
+    # Both, whichever clause chose the index: the one that did not is unset
+    # or decides nothing here, and judging it too only ever hides more.
+    say(held_back(f"  -> answering: {config.LLM_BACKEND}, embeddings: {config.EMBED_BACKEND}, "
+                  f"index: {index} ({config.DB_CHOICE.reason})",
+                  "  -> <line not shown: it holds a protected value>",
+                  made_from=("LIBRARY_DB_PATH", "AYL_HOME")))
     return 0
 
 
@@ -548,8 +643,8 @@ def _run(args) -> int:
     if bad:
         for sentence in bad:
             problem(f"{sentence}.")
-        problem("Every command would refuse this configuration (`ayl add` and `ayl ask` with "
-                "\"unknown embedding backend\"). Fix the value where it came from and run "
+        problem("Every command would refuse this configuration at its start, naming the "
+                "setting. Fix the value where it came from and run "
                 f"`{command('ayl init')}` again. Nothing was changed.")
         return 2
 
@@ -710,7 +805,7 @@ def _run(args) -> int:
             except RuntimeError as error:
                 problem(f"{error}")
                 refused.append("the configuration file would be refused")
-            plan(f"write {target} (mode 0600):")
+            plan(f"write {home.shown_path(target, None)} (mode 0600):")
             for line in text.splitlines():
                 if not line.startswith("#"):
                     note(f"  {line}")
@@ -719,34 +814,47 @@ def _run(args) -> int:
                 home.private_dir().mkdir(parents=True, exist_ok=True)
                 home.write_private(target, text)
             except (RuntimeError, OSError) as error:
-                problem(f"{error}")
+                problem(write_failure(error))
                 return preflight.EXIT_NOT_READY
-            note(f"wrote {target}")
+            note(f"wrote {home.shown_path(target, None)}")
             changed = True
             for line in text.splitlines():
                 if not line.startswith("#"):
                     note(f"  {line}")
         if written == "hosted":
-            note(f"OPENROUTER_API_KEY is left empty on purpose: set it in {target} (or export "
+            note(f"OPENROUTER_API_KEY is left empty on purpose: set it in "
+                 f"{home.shown_path(target, None)} (or export "
                  f"it) before the first question. `ayl init` never takes a key.")
 
     # --- 5 ---
     step(5, "Libraries")
     reader_index = config.DB_PATH
-    note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
-    if config.DB_CHOICE.clause == 3:
-        try:
-            home.refuse_in_work_tree(reader_index, "index")
-        except RuntimeError as error:
-            # An error state, not a remark: every command that opens this index
-            # refuses it, so the run is not set up — and says so in its status,
-            # the dry run's included, even when a demo library is built.
-            problem(str(error))
-            refused.append("your index's folder is refused")
+    note(f"your index: {named_path(reader_index)} — {config.DB_CHOICE.reason}")
+    index_refused = False
+    try:
+        # Whatever clause chose it (ADR-032): a LIBRARY_DB_PATH or an old
+        # index inside a checkout is refused by every command that opens it,
+        # exactly as a default there is.
+        config.refuse_index_in_work_tree(reader_index, config.DB_CHOICE)
+    except RuntimeError as error:
+        # An error state, not a remark: every command that opens this index
+        # refuses it, so the run is not set up — and says so in its status,
+        # the dry run's included, even when a demo library is built.
+        problem(str(error))
+        refused.append("your index's folder is refused")
+        index_refused = True
     legacy = legacy_indexes()
     for path, notice in legacy:
-        note(notice)
-        if path.name == "lancedb" and demo_state(path, embed, {})[0] == "complete":
+        # The refusal above already named the move of this one and the
+        # override; its notice would only say the same again.
+        if not (index_refused and path == reader_index):
+            note(notice)
+        # Opened only when the work-tree rule lets it be opened (ADR-032): the
+        # configured old index refused above, and the clone's own one found
+        # here separately, are never connected to by the command that says
+        # they are refused — however much is in them.
+        if (path.name == "lancedb" and opens_here(path)
+                and demo_state(path, embed, {})[0] == "complete"):
             # Every book in it came from the manifest: it IS a demo library,
             # and restoring it there keeps the reader's own index empty.
             note(f"it holds only the demo corpus, so `--db "
@@ -801,23 +909,25 @@ def _run(args) -> int:
             state, detail = demo_state(target, embed, wanted)
             label = "the whole demo corpus" if full else "the starter demo library"
             if state == "complete":
-                note(f"demo library: {target} — already built ({detail}); nothing to do")
+                note(f"demo library: {named_path(target)} — already built ({detail}); "
+                     f"nothing to do")
                 demo_index = target
             elif state in ("foreign", "other_backend"):
                 why = (f"its transcripts were embedded by another backend ({detail}), and a "
                        f"second index beside them would not be this one" if state ==
                        "other_backend" else detail)
-                problem(f"{target} is not built over: {why}. Move it aside to build "
+                problem(f"{named_path(target)} is not built over: {why}. Move it aside to build "
                         f"{label} there.")
                 demo_missed = True
             elif dry:
                 will_build = True
-                plan(f"build {label} ({len(wanted)} books, {ESTIMATE[which]}) into {target}: "
+                plan(f"build {label} ({len(wanted)} books, {ESTIMATE[which]}) into "
+                     f"{named_path(target)}: "
                      f"{command('scripts/ingest_demo_corpus.py' if full else 'scripts/ingest_demo_corpus.py --starter')}"
                      f" --backend {embed} --cache-dir {quoted(demo_cache())}, with "
                      f"LIBRARY_DB_PATH={quoted(target)}")
             else:
-                note(f"demo library: building {label} into {target}"
+                note(f"demo library: building {label} into {named_path(target)}"
                      + (f" ({detail} so far)" if state == "partial" else "")
                      + f" — {ESTIMATE[which]}; safe to interrupt and resume")
                 status = build_demo(target, embed, full, demo_cache())
@@ -875,6 +985,10 @@ def knowable_closing(index: Path, reader: bool, embed: str) -> tuple[int, list[s
     a hosted configuration needs is the reader's to set (not a problem)."""
     problems = preflight.check_environment(index_only=True, db_path=index, backend=embed)
     kinds = set(problems.kinds) - {"no_key"}
+    if "index_in_checkout" in kinds:
+        # Step 5 has said it already, for the reader's index and the demo
+        # library alike (ADR-032): the status, not the sentence a second time.
+        return preflight.EXIT_NOT_READY, []
     if kinds & {"no_db", "no_tables"}:
         return (0 if reader else preflight.EXIT_NO_INDEX), []
     if kinds:
@@ -882,8 +996,8 @@ def knowable_closing(index: Path, reader: bool, embed: str) -> tuple[int, list[s
                                           if k != "no_key"]
     report = check_ledger(lancedb.connect(index), [f"transcripts_{embed}", f"cards_{embed}"])
     if not report.ok:
-        return preflight.EXIT_NOT_READY, [f"the ledger and the index at {index} disagree "
-                                          f"(`ayl doctor` lists where)"]
+        return preflight.EXIT_NOT_READY, [f"the ledger and the index at {named_path(index)} "
+                                          f"disagree (`ayl doctor` lists where)"]
     return 0, []
 
 
@@ -918,7 +1032,8 @@ def next_steps(demo_index: Path | None, llm: str, reader_index: Path) -> None:
     before a research question has them wait minutes on the local model."""
     say("Next steps:")
     say(f"  {command('ayl add ~/books')}")
-    say(f"      index your own .txt / .md / .epub / .pdf books into {reader_index}, then ask")
+    say(f"      index your own .txt / .md / .epub / .pdf books into {named_path(reader_index)}, "
+        f"then ask")
     say("      a catalogue question first, then a research one:")
     say(f"      {command('ayl ask')} \"{CATALOGUE_QUESTION}\"")
     say(f"      {command('ayl ask')} \"...\"")

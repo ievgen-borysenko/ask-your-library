@@ -50,11 +50,17 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import platform
 import re
+import secrets
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 import lancedb
@@ -63,6 +69,8 @@ import yaml
 
 from ask_your_library.bookkey import author_of, book_key, chunk_id, title_of
 from ask_your_library.config import DB_PATH, EMBED_BACKEND, confirm_db_path
+from ask_your_library.home import (HIDDEN, _held_path, refuse_in_work_tree, screened,
+                                   write_private)
 from ask_your_library.embeddings import get_embedder
 from ask_your_library.index_meta import (CARDS_PREFIX, META_TABLE, check_index, chunk_lengths,
                                          expected_chunker, length_mismatch, read_index_meta,
@@ -111,6 +119,57 @@ def shown(path: Path) -> str:
         return str(Path(path).relative_to(REPO))
     except ValueError:
         return str(path)
+
+
+# Whether --cache-dir named the cache (`main`). Its every write is then judged
+# where it lands (`cache_output`); without it the checkout's own data/ is the
+# developer's documented layout (ADR-026), and nothing is judged.
+CACHE_NAMED = False
+
+
+def cache_output(path: Path) -> Path:
+    """`path`, a file or folder a --cache-dir run is about to write or create
+    (a rename is judged by its folders, `move_in_cache`), judged where that
+    would land, right before it: resolved, so a
+    link at the name — one an older cache left, pointing into a checkout —
+    counts where it points, and refused inside a git work tree unless
+    AYL_ALLOW_WORK_TREE=1, like the cache folders themselves
+    (`refuse_in_work_tree`, kind "demo-cache", whose refusal says to name
+    another --cache-dir rather than to move AYL_HOME, which this run's cache
+    does not follow). An ordinary file, or a link to a
+    place in no work tree, is written as before. The folders are judged once
+    before the first write (`main`); a file inside one can still be a link,
+    which a write follows (`write_in_cache`) and judges where it points.
+    Without --cache-dir, nothing."""
+    if CACHE_NAMED:
+        try:
+            refuse_in_work_tree(path, "demo-cache")
+        except RuntimeError as error:
+            raise SystemExit(not_in_a_checkout(path, error)) from None
+    return path
+
+
+def not_in_a_checkout(path: Path, error: Exception) -> str:
+    """A refused file of the cache, named through `home.screened` like the
+    refusal it carries: no path that holds a protected value is printed."""
+    tail = f"a file of the demo cache is not written into a checkout. {error}"
+    return screened(f"{path}: {tail}", f"A file of the cache ({HIDDEN}): {tail}", path,
+                    kind="demo-cache")
+
+
+def move_in_cache(source: Path, target: Path) -> None:
+    """Rename `source` to `target`, judged where the rename lands: the folders
+    that hold the two names, each resolved (`cache_output`) — and not the
+    names, which a rename moves or replaces as entries and never follows. A
+    link at `source` moves as a link, wherever it points, and one at `target`
+    is replaced; neither is written through, so judging where either points
+    would refuse a rename that leaves a checkout's file as it was. A write
+    (`write_in_cache`) follows a link at a name, and is judged where it
+    points. Atomic, on the one
+    file system the two folders share."""
+    cache_output(source.parent)
+    cache_output(target.parent)
+    os.replace(source, target)
 
 WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
 
@@ -266,8 +325,8 @@ def save_prepared(entry: dict, chapters: list[tuple[str, str]], provenance: str)
         # book a part_regex in the manifest so sections carry their part.
         sys.exit(f"{entry['id']}: {len(dupes)} repeated chapter titles (e.g. {dupes[:3]}). "
                  f"Add a part_regex for this book in corpus/manifest.yaml.")
-    PREPARED_DIR.mkdir(parents=True, exist_ok=True)
-    prepared_path(entry).write_text(json.dumps({
+    cache_output(PREPARED_DIR).mkdir(parents=True, exist_ok=True)
+    write_in_cache(prepared_path(entry), json.dumps({
         "note": entry["id"],
         # "Title — Author", matching the cards' H1 form — so the book field is
         # consistent across both tables and stays unambiguous as the corpus
@@ -277,7 +336,7 @@ def save_prepared(entry: dict, chapters: list[tuple[str, str]], provenance: str)
         "book": book_key(entry["title"], entry["author"]),
         "source": provenance,
         "chapters": [{"title": t, "text": b} for t, b in chapters],
-    }, ensure_ascii=False), encoding="utf-8")
+    }, ensure_ascii=False))
     if WRITE_TOC:
         TOC_DIR.mkdir(parents=True, exist_ok=True)
         (TOC_DIR / f"{entry['id']}.json").write_text(
@@ -333,7 +392,7 @@ def prepare_text(entries: list[dict], refetch: bool = False) -> None:
     reading the diff between the two is the point of the exercise, and a rerun
     that would overwrite one refuses (see refuse_overwriting_backups) before
     anything is downloaded or moved."""
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    cache_output(RAW_DIR).mkdir(parents=True, exist_ok=True)
     if refetch:
         refuse_overwriting_backups(entries)
     for entry in entries:
@@ -342,12 +401,13 @@ def prepare_text(entries: list[dict], refetch: bool = False) -> None:
         raw_file = RAW_DIR / f"pg{entry['pg_id']}.txt"
         if refetch and raw_file.exists():
             previous = backup_path(raw_file)
-            raw_file.replace(previous)
+            move_in_cache(raw_file, previous)
             print(f"  {entry['id']}: previous copy kept as {previous.name}")
         if not raw_file.exists():
             url = f"https://www.gutenberg.org/cache/epub/{entry['pg_id']}/pg{entry['pg_id']}.txt"
             print(f"  downloading {entry['id']} ...", flush=True)
-            raw_file.write_text(fetch_text(url), encoding="utf-8")
+            downloaded = fetch_text(url)
+            write_in_cache(raw_file, downloaded)
             time.sleep(DOWNLOAD_PAUSE_S)
         verify_checksum(entry, raw_file)
         text = strip_boilerplate(raw_file.read_text(encoding="utf-8"))
@@ -432,16 +492,140 @@ def local_chapter_name(number: int, suffix: str) -> str:
 
 
 def transcribe(mp3: Path, out_txt: Path) -> None:
-    work = out_txt.parent
-    subprocess.run(
-        ["caffeinate", "-i", "uvx", "--from", "mlx-whisper==0.4.3", "mlx_whisper",
-         str(mp3), "--model", WHISPER_MODEL, "--output-format", "txt",
-         "--output-dir", str(work), "--output-name", out_txt.stem,
-         "--condition-on-previous-text", "False", "--verbose", "False"],
-        check=True, stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    if not out_txt.exists() or out_txt.stat().st_size == 0:
-        raise RuntimeError(f"empty transcript for {mp3.name}")
+    """`out_txt`, the transcript of `mp3`, written by MLX Whisper in a child
+    process that opens its output by pathname minutes after any check here.
+
+    So the child never gets a folder of the cache. It writes into a staging
+    folder of this run's own, made by `mkdtemp` in the system's temp folder
+    (mode 0700, a name nobody knew in advance), independent of the cache, and
+    held open by a descriptor from the start. When the child has returned,
+    its transcript is read through that descriptor, wherever the folder is by
+    then and through no link at the name, and published to `out_txt`
+    (`publish_in_cache`): the file and its folder judged where they land, a
+    fresh file made in that folder and renamed over the name, so it is copied
+    across file systems, never moved, and nothing is written through a link.
+    The staging folder is removed whatever happened, from its descriptor:
+    one moved into a checkout while the child ran is emptied and removed
+    where it went, and a link left at its old name is removed (the link, not
+    what it points to). `out_txt`'s folder is judged before the child
+    starts, and so is the system's temp folder before the staging folder is
+    made in it: a TMPDIR inside a work tree gets no folder at all, and one
+    made and then refused is removed."""
+    cache_output(out_txt.parent)
+    cache_output(Path(tempfile.gettempdir()))
+    staging = Path(tempfile.mkdtemp(prefix="ayl-transcribe-"))
+    try:
+        cache_output(staging)
+    except BaseException:
+        try:
+            os.rmdir(staging)
+        except OSError:
+            pass
+        raise
+    held = os.open(staging, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                   | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        subprocess.run(
+            ["caffeinate", "-i", "uvx", "--from", "mlx-whisper==0.4.3", "mlx_whisper",
+             str(mp3), "--model", WHISPER_MODEL, "--output-format", "txt",
+             "--output-dir", str(staging), "--output-name", out_txt.stem,
+             "--condition-on-previous-text", "False", "--verbose", "False"],
+            check=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        try:
+            handle = os.open(out_txt.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                             dir_fd=held)
+        except OSError:
+            raise RuntimeError(f"no transcript for {mp3.name}") from None
+        with os.fdopen(handle, "rb") as staged:
+            text = staged.read().decode("utf-8")
+        if not text.strip():
+            raise RuntimeError(f"empty transcript for {mp3.name}")
+        publish_in_cache(out_txt, text)
+    finally:
+        try:
+            remove_staging(staging, held)
+        finally:
+            os.close(held)
+
+
+def remove_staging(staging: Path, held: int) -> None:
+    """Remove the staging folder `held` is a descriptor of, and everything in
+    it, wherever it is now: its entries through the descriptor, never through
+    a path a link could redirect; the folder itself at `staging` when it is
+    still there, else where it went (the path the descriptor holds), with
+    any link someone left at `staging` removed as a link. Best effort: what
+    cannot be removed is left, and never anything outside the folder."""
+    for name in os.listdir(held):
+        try:
+            if stat.S_ISDIR(os.stat(name, dir_fd=held, follow_symlinks=False).st_mode):
+                shutil.rmtree(name, dir_fd=held)
+            else:
+                os.unlink(name, dir_fd=held)
+        except OSError:
+            pass
+    ours = os.fstat(held)
+    try:
+        there = os.lstat(staging)
+    except OSError:
+        there = None
+    try:
+        if there is not None and (there.st_dev, there.st_ino) == (ours.st_dev, ours.st_ino):
+            os.rmdir(staging)
+            return
+        if there is not None and stat.S_ISLNK(there.st_mode):
+            os.unlink(staging)
+        moved = _held_path(held)
+        if moved is not None:
+            os.rmdir(moved)
+    except OSError:
+        pass
+
+
+def publish_in_cache(path: Path, text: str | bytes | Iterable[bytes]) -> None:
+    """`text` (a string, bytes, or byte blocks streamed from a download) at
+    `path`, a file of the cache, through a checked destination.
+    With --cache-dir, `home.write_private` (kind "demo-cache"): the file and
+    its folder judged where they land, a fresh file created in the folder
+    through its descriptor (O_CREAT|O_EXCL|O_NOFOLLOW, 0600), fsynced, the
+    folder checked again, then renamed over the name; a link at the name is
+    refused, never followed. Without one, the developer's data/ layout
+    (ADR-026), the same fresh file and rename, unjudged. Either way the file
+    that was at the name is replaced, never opened for writing, so a hard
+    link there leaves the file it shares an inode with as it was."""
+    if CACHE_NAMED:
+        try:
+            write_private(path, text, "demo-cache")
+        except RuntimeError as error:
+            raise SystemExit(not_in_a_checkout(path, error)) from None
+        return
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    try:
+        with open(temporary, "xb") as out:
+            if isinstance(text, str):
+                out.write(text.encode("utf-8"))
+            elif isinstance(text, (bytes, bytearray)):
+                out.write(text)
+            else:
+                for block in text:
+                    out.write(block)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def write_in_cache(path: Path, text: str | bytes | Iterable[bytes]) -> None:
+    """Every write of a file the cache keeps (a prepared text, a download, a
+    chapter's audio): a fresh file renamed over the name (`publish_in_cache`),
+    never the file at the name opened for writing, which would write through
+    a hard link there into whatever file it shares an inode with. A link at
+    the name stays supported as it was: the write goes to where it points,
+    judged there (`cache_output` through `write_private`), again as a fresh
+    file renamed over that name, so the link still names the new file."""
+    cache_output(path)
+    destination = path.resolve() if path.is_symlink() else path
+    publish_in_cache(destination, text)
 
 
 def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
@@ -459,7 +643,7 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
             sys.exit(f"{entry['id']}: no shipped transcript and transcription needs macOS "
                      f"(MLX Whisper). Restore {shipped.relative_to(REPO)} or run on a Mac.")
         item_dir = RAW_DIR / entry["ia_item"]
-        item_dir.mkdir(parents=True, exist_ok=True)
+        cache_output(item_dir).mkdir(parents=True, exist_ok=True)
         chapters = []
         for number, name in chapter_mp3s(entry["ia_item"]):
             mp3 = item_dir / local_chapter_name(number, ".mp3")
@@ -471,10 +655,9 @@ def prepare_audio(entries: list[dict], retranscribe: bool = False) -> None:
                     url = f"https://archive.org/download/{entry['ia_item']}/{name}"
                     with requests.get(url, timeout=600, stream=True, headers=HEADERS) as r:
                         r.raise_for_status()
-                        with open(mp3, "wb") as fh:
-                            for block in r.iter_content(1 << 20):
-                                fh.write(block)
+                        write_in_cache(mp3, r.iter_content(1 << 20))
                 print(f"  transcribing ch{number:02d} ({entry['id']}) ...", flush=True)
+                # The transcriber writes `txt` through a staging folder of its own.
                 transcribe(mp3, txt)
             chapters.append((f"Chapter {number}", txt.read_text(encoding="utf-8").strip()))
         save_prepared(entry, chapters, f"ia:{entry['ia_item']}")
@@ -737,8 +920,56 @@ def card_files(cards_dirs: list[Path]) -> list[Path]:
     return cards
 
 
+def refuse_local_cards_in_this_repository(cards: list[Path], index: Path | None = None,
+                                          spellings: bool = True) -> None:
+    """The licence rule of `fetch_tech_shelf.refuse_in_this_repository`, at
+    the index: no model-written card of a NoDerivatives work lands inside this
+    repository or another work tree of it, and an index row holds the card's
+    text as surely as the card file does. So a local card is never written
+    into an index that `home.in_repository` places here, whatever
+    AYL_ALLOW_WORK_TREE says: the override is the reader's consent about their
+    own text, not the licensor's.
+
+    A local card is one whose front matter says `card_kind: local`, or any
+    card read from outside this repository, which is where the shelf keeps
+    them ($AYL_HOME/cards/tech) and where a card's front matter is the
+    reader's to change. The index is judged as `config.refuse_index_in_work_tree`
+    judges it: a leading `~` of LIBRARY_DB_PATH names two folders (the literal
+    one and `$HOME`'s, which `lancedb.connect` opens), and either here
+    refuses. The message names the setting, never a path. `index` is the
+    concrete folder the stage locks and writes (`concrete_index`), judged with
+    the two spellings, or alone (`spellings=False`) once it is pinned: the
+    setting's spelling is then no longer the folder a write reaches."""
+    from ask_your_library.home import in_repository
+
+    given = Path(DB_PATH)
+    named = {given, given.expanduser()} if spellings else set()
+    named |= {index} if index is not None else set()
+    if not any(in_repository(each, REPO) for each in named):
+        return
+    local = [path for path in cards if not in_repository(path, REPO)
+             or parse_frontmatter(path.read_text(encoding="utf-8"))[0].get("card_kind") == "local"]
+    if local:
+        sys.exit(f"refusing to write {len(local)} local card(s) into an index inside this "
+                 f"repository or another work tree of it (LIBRARY_DB_PATH): a local card — "
+                 f"`card_kind: local`, or any card read from outside this repository — is never "
+                 f"written here, card file or index row; the licence boundary is the repository. "
+                 f"AYL_ALLOW_WORK_TREE=1 does not apply: it is consent about your own text, not "
+                 f"the licensor's. Point LIBRARY_DB_PATH at an index outside this repository and "
+                 f"its work trees.")
+
+
+def concrete_index() -> Path:
+    """The folder LIBRARY_DB_PATH names, resolved once: `~` expanded as
+    `lancedb.connect` expands it, and every link on the way followed. The
+    cards stage judges, locks and writes this one path, never the setting's
+    spelling again, so an alias retargeted while the cards are embedded is
+    not reopened (`ingest_cards_table`)."""
+    return Path(DB_PATH).expanduser().resolve()
+
+
 def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
-                       only: set[str] | None = None) -> None:
+                       only: set[str] | None = None, index: Path | None = None) -> None:
     """Rebuild this index's cards table from folders of `*.md` cards.
 
     The folders are a parameter because the engineer's shelf (#58) is a second
@@ -747,16 +978,25 @@ def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
     table through this same code, so both shelves' cards are cut, embedded and
     stamped by one implementation rather than two.
 
+    `index` is the concrete folder the caller locked (`concrete_index`, taken
+    here when none is given). The licence rule is judged on it, the cards are
+    embedded, and right before the index is opened the folder must still
+    resolve to itself: a folder on its path swapped for a link in the meantime
+    stops the stage, since the judged folder is no longer the one a write
+    would reach. LanceDB then writes by path, so a swap during the write
+    itself is outside what this check can see.
+
     `only` keeps the cards whose file name is one of those manifest ids — the
     starter subset's — so its cards table holds no card of a book its
     transcripts table does not: a card hit there would name a book no chapter
     read could open."""
+    index = concrete_index() if index is None else index
     if not cards_dirs:
         # The classics' cards, into an index of the reader's own books, would
         # be cards of books that index does not hold. A folder named with
         # --cards-dir is the engineer's shelf's path (cards over books `ayl
         # add` indexed), and is the operator's to name.
-        refuse_foreign_books(lancedb.connect(DB_PATH), "write the demo corpus's cards into")
+        refuse_foreign_books(lancedb.connect(index), "write the demo corpus's cards into")
     cards_dirs = cards_dirs or [CARDS_DIR]
     where = ", ".join(str(folder) for folder in cards_dirs)
     cards = card_files(cards_dirs)
@@ -764,16 +1004,25 @@ def ingest_cards_table(backend: str, cards_dirs: list[Path] | None = None,
         cards = [path for path in cards if path.stem in only]
     if not cards:
         sys.exit(f"no cards in {where} — generate them first")
+    refuse_local_cards_in_this_repository(cards, index)
     embedder = get_embedder(backend)
-    db = lancedb.connect(DB_PATH)
-    name = f"cards_{backend}"
-    recover_staging(db, name)
-    recover_staging(db, META_TABLE)
-
     chunks: list[Chunk] = []
     for path in cards:
         chunks += chunk_card(path)
     vectors = embedder.embed_docs([embedding_text(c) for c in chunks])
+
+    # The embedding is the long part; the folder judged before it is opened
+    # only if it still is that folder, and the licence rule is judged again.
+    if index.resolve() != index:
+        sys.exit("refusing to write the cards: a folder on the path of the index "
+                 "LIBRARY_DB_PATH names was replaced while they were embedded, so the "
+                 "index that was checked is not the one a write would reach. Run the "
+                 "stage again.")
+    refuse_local_cards_in_this_repository(cards, index, spellings=False)
+    db = lancedb.connect(index)
+    name = f"cards_{backend}"
+    recover_staging(db, name)
+    recover_staging(db, META_TABLE)
     table = rebuild_table(db, name, [rows_for(chunks, vectors)])
     build_fts_index(db, name)
     # No `book_id` on the cards table and no ledger row for a card: a card is a
@@ -977,6 +1226,12 @@ def stamp_existing_tables(backend: str, chunker: str | None = None,
 
 STAGES = ("prepare-text", "prepare-audio", "prepare-canaries", "ingest", "cards",
           "stamp-meta", "checksums")
+# The stages that open the index LIBRARY_DB_PATH names, and so the only ones
+# its guard (`confirm_db_path`) belongs to. The prepare stages write the cache
+# (judged on their own, `cache_output`) and `checksums` the manifest; none of
+# them opens an index, and refusing an index they never read would stop a
+# cache build over a setting it does not use.
+INDEX_STAGES = ("all", "ingest", "cards", "stamp-meta")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -997,7 +1252,9 @@ def main(argv: list[str] | None = None) -> None:
                     help="where the downloads (DIR/raw) and the prepared texts (DIR/prepared) "
                          "go, instead of the checkout's data/; with it the run writes nothing "
                          "under the checkout, corpus/toc/ included (`ayl init --demo` passes "
-                         "$AYL_HOME/demo/cache). The sources are still verified against the "
+                         "$AYL_HOME/demo/cache). Refused inside a git work tree, like every "
+                         "place the reader's machine writes (ADR-032). The sources are still "
+                         "verified against the "
                          "manifest's pins")
     ap.add_argument("--no-verify", action="store_true",
                     help="skip manifest checksum verification of sources")
@@ -1024,10 +1281,17 @@ def main(argv: list[str] | None = None) -> None:
                          "cards built only on this machine, together with its own "
                          "LIBRARY_DB_PATH)")
     args = ap.parse_args(argv)
+    if args.stage == "cards" and args.cards_dir:
+        # The licence rule first, as the shelf orders it: an index inside this
+        # repository is told it, not to set an override that would not help.
+        # The cards stage judges it again over the cards it actually writes.
+        refuse_local_cards_in_this_repository(card_files(args.cards_dir))
     try:
-        # The old-default notice, or the refusal of a default index inside a
-        # git work tree (ADR-026): after parsing, so --help says nothing.
-        confirm_db_path()
+        # The old-default notice, or the refusal of an index inside a git work
+        # tree, whatever chose its path (ADR-032): after parsing, so --help
+        # says nothing, and only for a stage that opens the index.
+        if args.stage in INDEX_STAGES:
+            confirm_db_path()
     except RuntimeError as error:
         raise SystemExit(str(error)) from None
     if args.chunker and args.stage != "stamp-meta":
@@ -1062,11 +1326,28 @@ def main(argv: list[str] | None = None) -> None:
         # run promises not to make.
         ap.error("--cache-dir keeps the checkout read-only, and --stage checksums writes "
                  "corpus/manifest.yaml: pin checksums from a run without --cache-dir")
-    global VERIFY_CHECKSUMS, RAW_DIR, PREPARED_DIR, WRITE_TOC
+    global VERIFY_CHECKSUMS, RAW_DIR, PREPARED_DIR, WRITE_TOC, CACHE_NAMED
     VERIFY_CHECKSUMS = not args.no_verify
+    CACHE_NAMED = bool(args.cache_dir)
     if args.cache_dir:
         RAW_DIR, PREPARED_DIR, WRITE_TOC = (args.cache_dir / "raw", args.cache_dir / "prepared",
                                             False)
+        # A named cache is written to — the downloads and the prepared texts —
+        # so it is judged like every other place this machine writes (ADR-032,
+        # kind "demo-cache"): the folder and both subfolders, each resolved, so a
+        # `raw` or `prepared` that is a link into a checkout counts where it
+        # points. Before the first write; and then each file, and each folder
+        # created inside, right before it is written (`cache_output`). Without
+        # --cache-dir the developer's layout, the checkout's own data/, is the
+        # documented one (ADR-026).
+        try:
+            for folder in (args.cache_dir, RAW_DIR, PREPARED_DIR):
+                refuse_in_work_tree(folder, "demo-cache")
+        except RuntimeError as error:
+            tail = f"name a folder outside any repository. {error}"
+            raise SystemExit(screened(f"--cache-dir {args.cache_dir}: {tail}",
+                                      f"--cache-dir ({HIDDEN}): {tail}", args.cache_dir,
+                                      kind="demo-cache")) from None
 
     manifest = load_manifest()
     entries = starter_entries(manifest) if args.starter else all_entries(manifest)
@@ -1096,11 +1377,14 @@ def main(argv: list[str] | None = None) -> None:
                                          known)
         if args.stage in ("all", "cards"):
             print("== ingest cards ==")
-            with ingest_lock(DB_PATH, command=f"ingest_demo_corpus.py --stage {args.stage}"):
+            # One concrete folder for the lock, the licence rule and the write.
+            index = concrete_index()
+            with ingest_lock(index, command=f"ingest_demo_corpus.py --stage {args.stage}"):
                 if args.starter:
-                    ingest_cards_table(args.backend, None, {e["id"] for e in entries})
+                    ingest_cards_table(args.backend, None, {e["id"] for e in entries},
+                                       index=index)
                 else:
-                    ingest_cards_table(args.backend, args.cards_dir)
+                    ingest_cards_table(args.backend, args.cards_dir, index=index)
         if args.stage == "checksums":
             print("== pin source checksums into the manifest ==")
             write_checksums()

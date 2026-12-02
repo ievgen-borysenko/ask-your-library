@@ -180,3 +180,93 @@ def test_the_two_config_env_forms_the_installer_refuses_are_refused_here_too(tmp
     child = run_fresh(PROBE, cwd=tmp_path, check=False, AYL_HOME=str(home))
     assert child.returncode == 2 and "Traceback" not in child.stderr
     assert f"{home / 'config.env'}, line 2: {reason}" in child.stderr
+
+
+@pytest.mark.parametrize("setting, refusal", [
+    ("LLM_BACKEND", "LLM_BACKEND must be 'openrouter' or 'ollama'; the value set is neither "
+                    "(not shown)"),
+    # Refused at import too: it was read as it stood, and every preflight
+    # printed it inside a table name ("missing tables: transcripts_<value>").
+    ("EMBED_BACKEND", "EMBED_BACKEND must be 'ollama' or 'openrouter' (blank is not the default "
+                      "for this one); the value set is neither (not shown)"),
+    ("LLM_REASONING", "LLM_REASONING must be 'off' or 'provider'; the value set is neither "
+                      "(not shown)"),
+    ("MAX_OUTPUT_TOKENS", "MAX_OUTPUT_TOKENS must be a whole number; the value set is not one "
+                          "(not shown)"),
+    ("OLLAMA_PRICE_IN_PER_MTOK", "OLLAMA_PRICE_IN_PER_MTOK must be a number; the value set is "
+                                 "not one (not shown)")])
+def test_a_refused_setting_is_named_without_its_value(tmp_path, setting, refusal):
+    """Pre-existing, found in review: a project `.env` may interpolate a key
+    into any setting, and the refusal of a bad value printed the value — the
+    key — on the way out (the backend errors with `!r`, the numbers through
+    `int()`'s and `float()`'s own message). Named, never echoed."""
+    import secrets
+    canary = "cnry" + secrets.token_hex(8)
+    (tmp_path / ".env").write_text(f"{setting}=${{OPENROUTER_API_KEY}}\n", encoding="utf-8")
+    child = run_fresh(PROBE, cwd=tmp_path, check=False, OPENROUTER_API_KEY=canary)
+    assert child.returncode != 0
+    assert refusal in child.stderr
+    assert canary not in child.stderr and canary not in child.stdout
+
+
+@pytest.mark.parametrize("settings, refusal", [
+    ({"MAX_CLARIFY_CANDIDATES": "{n}"}, "MAX_CLARIFY_CANDIDATES must be at most 5 books"),
+    ({"MAX_STEPS": "-{n}"}, "MAX_STEPS must be a positive number of steps"),
+    ({"LLM_MAX_RETRIES": "-{n}"}, "LLM_MAX_RETRIES must be 0 or a positive number of seconds"),
+    ({"CHAPTER_HIT_CHARS": "{n}"}, "CHAPTER_SCAN_CHARS must be at least CHAPTER_HIT_CHARS"),
+    ({"CHAPTER_HIT_CHARS": "{n}0", "CHAPTER_SCAN_CHARS": "{n}"},
+     "CHAPTER_SCAN_CHARS must be at least CHAPTER_HIT_CHARS")],
+    ids=["above-its-bound", "not-positive", "negative", "scan-below-the-default-window",
+         "scan-below-the-window"])
+def test_a_number_that_parses_and_is_refused_is_named_without_its_value(tmp_path, settings,
+                                                                        refusal):
+    """Found by the merge gate: a range check and the cross-setting check
+    printed the number they refused (`got 685931`, `CHAPTER_SCAN_CHARS
+    (…)`), so a numeric key — a PIN — interpolated into a setting parsed,
+    failed the check and was printed. The canary is digits, built here at
+    run time, and set as the PIN too; it is in neither stream."""
+    import secrets
+    canary = str(10 ** 11 + secrets.randbelow(9 * 10 ** 11))
+    env = {name: value.format(n=canary) for name, value in settings.items()}
+    child = run_fresh(PROBE, cwd=tmp_path, check=False, PIN_PASSWORD=canary, **env)
+    assert child.returncode != 0
+    assert refusal in child.stderr and "(not shown)" in child.stderr
+    assert canary not in child.stderr and canary not in child.stdout
+
+
+@pytest.mark.parametrize("argv", [["doctor"], ["books"]])
+def test_a_preflight_does_not_print_an_embed_backend_it_cannot_use(tmp_path, argv):
+    """Found in review: EMBED_BACKEND was read as it stood, and the preflight
+    named the tables it built from it ("missing tables: transcripts_<value>"),
+    a key interpolated into it included. The import refuses it now, before
+    any command reaches its preflight."""
+    import secrets
+    canary = "cnry" + secrets.token_hex(8)
+    (tmp_path / ".env").write_text("EMBED_BACKEND=${OPENROUTER_API_KEY}\n", encoding="utf-8")
+    child = run_fresh(AS_A_SCRIPT + "from ask_your_library import ayl\n"
+                      f"raise SystemExit(ayl.main({argv!r}))",
+                      cwd=tmp_path, check=False, OPENROUTER_API_KEY=canary)
+    assert child.returncode == 2 and "Traceback" not in child.stderr
+    assert "EMBED_BACKEND must be 'ollama' or 'openrouter'" in child.stderr
+    assert canary not in child.stderr and canary not in child.stdout
+
+
+def test_a_blank_embed_backend_is_refused_at_import_and_a_blank_llm_backend_is_the_default(
+        tmp_path):
+    """The blank rule `ayl init` and the installer hold the two switches to:
+    LLM_BACKEND is read through `_env`, EMBED_BACKEND as it stands, which no
+    embedder answers to."""
+    child = run_fresh(PROBE, cwd=tmp_path, check=False, EMBED_BACKEND="")
+    assert child.returncode == 2 and "Traceback" not in child.stderr
+    assert "EMBED_BACKEND must be 'ollama' or 'openrouter'" in child.stderr
+    assert run_fresh(PROBE, cwd=tmp_path, check=False, LLM_BACKEND=" ").returncode == 0
+
+
+def test_an_unknown_embedding_backend_is_named_without_its_value():
+    import secrets
+    from ask_your_library.embeddings import get_embedder
+    canary = "cnry" + secrets.token_hex(8)
+    with pytest.raises(ValueError) as refused:
+        get_embedder(canary)
+    assert canary not in str(refused.value)
+    assert "expected ollama or openrouter" in str(refused.value)

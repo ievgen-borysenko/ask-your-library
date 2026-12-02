@@ -26,7 +26,7 @@ from ask_your_library.index_meta import expected_chunker, write_index_meta
 from ask_your_library.i18n import t
 from ask_your_library.ingest.ledger import open_ledger
 from ask_your_library.ui import launcher
-from conftest import REPO
+from conftest import REPO, run_fresh
 
 ANSWERS, EMBEDS = "answers-model:7b", "embeds-model"
 # The real pull, kept before any fixture replaces it with a recorder.
@@ -501,6 +501,33 @@ def test_a_home_inside_a_git_work_tree_is_refused_for_the_configuration(machine,
     assert not (machine.home / "config.env").exists()
 
 
+@pytest.mark.parametrize("dry", [True, False], ids=["dry run", "real run"])
+@pytest.mark.parametrize("clause", [1, 2])
+def test_step_5_refuses_a_non_default_index_inside_a_work_tree(machine, capsys, monkeypatch,
+                                                              clause, dry):
+    """Not only the default (ADR-032): a LIBRARY_DB_PATH, or an old index in
+    the working directory, inside a work tree is refused by every command that
+    opens it, so `ayl init` says so in step 5 and in its status — once, not a
+    second time from the closing check — and the override lets it through."""
+    repo = machine.tmp / "notes"
+    (repo / ".git").mkdir(parents=True)
+    index = repo / "data" / "lancedb" if clause == 2 else repo / "index"
+    choice = config.DbPathChoice(index, clause, f"clause {clause}")
+    machine.mp.setattr(config, "DB_CHOICE", choice)
+    machine.mp.setattr(config, "DB_PATH", index)
+    flags = ("--dry-run", "--no-demo") if dry else ("--no-demo",)
+    assert init(*flags) == preflight.EXIT_NOT_READY
+    err = capsys.readouterr().err
+    assert err.count(f"{index} is inside the git work tree {repo.resolve()}") == 1
+    assert "AYL_ALLOW_WORK_TREE=1" in err
+    if clause == 2:
+        assert "AYL_ALLOW_WORK_TREE=1 " + command("ayl backup <dir>") in err
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    monkeypatch.setattr(home, "_announced", set())
+    assert init(*flags) == 0
+    assert "note: AYL_ALLOW_WORK_TREE=1, so the index at" in capsys.readouterr().err
+
+
 # --- the demo library: opt-in, and apart from the reader's index -------------------
 
 def test_demo_builds_the_starter_subset_into_its_own_index(machine, capsys):
@@ -711,6 +738,341 @@ def test_the_env_resolution_never_prints_a_credential_written_into_a_url(machine
     assert f"LANGCHAIN_ENDPOINT={dataflow.NOT_SHOWN}" in out
 
 
+def test_the_env_resolution_never_prints_a_protected_value_on_any_line(tmp_path):
+    """Pre-existing, found in review: a project `.env` may interpolate a
+    protected value into any setting, and the lines that print a value
+    printed it. Two canaries, built here at run time — one as the OpenRouter
+    key, one as an unrelated `*_TOKEN` — go into a model row whole, into
+    another inside a longer value, into the index path of the closing line,
+    and into AYL_HOME, which puts them into the header and into the source
+    label of every row `config.env` decided. Neither canary is in either
+    stream; each such line is replaced whole by one naming only its setting."""
+    import secrets
+    canaries = ["cnry" + secrets.token_hex(8) for _ in range(2)]
+    ayl_home = tmp_path / canaries[0] / "home"
+    ayl_home.mkdir(parents=True)
+    (ayl_home / "config.env").write_text("OLLAMA_URL=http://localhost:11434\n",
+                                         encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "OLLAMA_LLM_MODEL=${OPENROUTER_API_KEY}\n"
+        "OLLAMA_EMBED_MODEL=bge-${MY_SERVICE_TOKEN}-m3\n"
+        f"LIBRARY_DB_PATH={tmp_path}/${{OPENROUTER_API_KEY}}/index\n"
+        f"AYL_HOME={tmp_path}/${{OPENROUTER_API_KEY}}/home\n", encoding="utf-8")
+    child = run_fresh("import os\n"
+                      "os.environ.pop('AYL_HOME', None)   # from the .env, interpolated\n"
+                      "from ask_your_library import ayl\n"
+                      "raise SystemExit(ayl.main(['init', '--print-env-resolution']))",
+                      cwd=tmp_path, check=False,
+                      **dict(zip(("OPENROUTER_API_KEY", "MY_SERVICE_TOKEN"), canaries)))
+    assert child.returncode == 0, child.stderr
+    for canary in canaries:
+        assert canary not in child.stdout and canary not in child.stderr
+    out = child.stdout
+    for setting in ("OLLAMA_LLM_MODEL", "OLLAMA_EMBED_MODEL", "LIBRARY_DB_PATH", "AYL_HOME",
+                    "OLLAMA_URL"):     # the last one only through its source label
+        assert f"  {setting}: <row not shown: it holds a protected value>" in out, setting
+    assert "Where each setting comes from: <line not shown: it holds a protected value>" in out
+    assert "  -> <line not shown: it holds a protected value>" in out
+    assert f"OPENROUTER_API_KEY=<set, {len(canaries[0])} chars>" in out
+    assert "  LLM_BACKEND=" in out, "a line holding nothing protected is printed as it was"
+
+
+@pytest.mark.parametrize("setting, protected", [("AYL_HOME", "MY_SERVICE_TOKEN"),
+                                                ("LIBRARY_DB_PATH", "OPENROUTER_API_KEY")])
+@pytest.mark.parametrize("shape, after", [("{a}//{b}", ""), ("{a}/./{b}", ""), ("{a}/.", ""),
+                                          ("{a}/../{b}", ""), ("{a}/{b}", "/..")],
+                         ids=["double-slash", "dot-segment", "trailing-dot", "dot-dot",
+                              "dot-dot-after"])
+def test_a_protected_value_is_not_printed_from_a_path_normalised_out_of_its_form(
+        tmp_path, setting, protected, shape, after):
+    """Found in review: a path is printed after `Path` collapsed `//` and
+    `/./` and dropped a trailing `/.`, and after `resolve()` removed `..` —
+    so a protected value interpolated into AYL_HOME or LIBRARY_DB_PATH no
+    longer matched the printed form, and parts of it were printed in the
+    header, a `config.env` source label and the closing line. Each part is a
+    canary built here at run time, and none of them is in either stream,
+    whatever the normalisation did."""
+    import secrets
+    parts = {name: "cnry" + secrets.token_hex(8) for name in ("a", "b")}
+    value = shape.format(**parts)
+    written = f"{tmp_path}/{value}{after}"
+    if setting == "AYL_HOME":
+        # The folder as the operating system finds it, so the config.env in it
+        # is read and decides a row: its source label is a path made from the
+        # value too.
+        os.makedirs(written, exist_ok=True)
+        with open(os.path.join(written, "config.env"), "w", encoding="utf-8") as file:
+            file.write("OLLAMA_URL=http://localhost:11434\n")
+    (tmp_path / ".env").write_text(f"{setting}={tmp_path}/${{{protected}}}{after}\n",
+                                   encoding="utf-8")
+    child = run_fresh("import os\n"
+                      "os.environ.pop('AYL_HOME', None)   # from the .env, interpolated\n"
+                      "from ask_your_library import ayl\n"
+                      "raise SystemExit(ayl.main(['init', '--print-env-resolution']))",
+                      cwd=tmp_path, check=False, **{protected: value})
+    assert child.returncode == 0, child.stderr
+    for part in parts.values():
+        assert part not in child.stdout and part not in child.stderr
+    out = child.stdout
+    assert "  -> <line not shown: it holds a protected value>" in out
+    if setting == "AYL_HOME":
+        assert "Where each setting comes from: <line not shown: it holds a protected value>" in out
+        assert "  OLLAMA_URL: <row not shown: it holds a protected value>" in out
+    else:
+        assert "Where each setting comes from, highest first: exported" in out, (
+            "a header made from nothing protected is printed as it was")
+    assert "  LLM_BACKEND=" in out, "a line holding nothing protected is printed as it was"
+
+
+ENV_RESOLUTION = ("from ask_your_library import ayl\n"
+                  "raise SystemExit(ayl.main(['init', '--print-env-resolution']))")
+
+
+def short_canary() -> str:
+    """A protected value of three characters, built at run time: a digit, a
+    lower-case and an upper-case letter, the shape of the gate's `8zQ`."""
+    import secrets
+    import string
+    return (secrets.choice(string.digits) + secrets.choice(string.ascii_lowercase)
+            + secrets.choice(string.ascii_uppercase))
+
+
+def test_a_protected_value_is_not_printed_from_a_url_cut_to_its_host(tmp_path):
+    """Found by the merge gate: an endpoint row is printed as `scheme://host`,
+    so a protected value interpolated into the URL across the host and the
+    path was cut on the way to the line, and the part in the host was
+    printed — the line no longer held the value whole. The row's raw value is
+    judged too. Both parts are canaries built here at run time."""
+    import secrets
+    host, rest = "cnry" + secrets.token_hex(6), "cnry" + secrets.token_hex(6)
+    value = f"{host}.example/{rest}"
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_SERVICE_TOKEN=value,
+                      OLLAMA_URL=f"https://{value}")
+    assert child.returncode == 0, child.stderr
+    for part in (host, rest):
+        assert part not in child.stdout and part not in child.stderr
+    assert "  OLLAMA_URL: <row not shown: it holds a protected value>" in child.stdout
+    assert "  LLM_BACKEND=" in child.stdout, "a line holding nothing protected is printed"
+
+
+@pytest.mark.parametrize("setting, shape", [
+    ("OLLAMA_LLM_MODEL", "model-{v}"), ("OLLAMA_EMBED_MODEL", "{v}"),
+    ("OLLAMA_URL", "https://{v}.example"), ("OLLAMA_URL", "https://h.example/{v}"),
+    ("OLLAMA_LLM_MODEL", "model{v}"), ("OLLAMA_LLM_MODEL", "{v}model"),
+    ("OLLAMA_URL", "https://h{v}.example")],
+    ids=["inside-a-model", "whole-model", "url-host", "url-path", "joined-after",
+         "joined-before", "joined-in-a-host"])
+def test_a_short_protected_value_is_not_printed_inside_a_row(tmp_path, setting, shape):
+    """Found by the merge gate: a short protected value was matched only as
+    a whole printed field, so `MY_PIN_PASSWORD=8zQ` with
+    `OLLAMA_LLM_MODEL=model-8zQ` printed it. Then, found in review, matched
+    only as a delimited token, so the same value joined to its text
+    (`model8zQ`, `8zQmodel`, `https://h8zQ.example`) was printed still. A
+    protected value of any length is now found anywhere. The `url-path` case
+    is cut out of the printed URL: only the raw value holds it."""
+    canary = short_canary()
+    value = shape.format(v=canary)
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_PIN_PASSWORD=canary,
+                      **{setting: value})
+    assert child.returncode == 0, child.stderr
+    assert canary not in child.stdout and canary not in child.stderr
+    assert value not in child.stdout
+    assert f"  {setting}: <row not shown: it holds a protected value>" in child.stdout
+
+
+def test_a_short_protected_value_in_the_project_folder_s_name_is_not_printed(tmp_path):
+    """Found by the merge gate: the project `.env` is found from the working
+    directory, not made from a setting, and its path was judged as printed
+    text, where a short protected value had to be a delimited token — so a
+    PIN joined to a folder's name (`dir8zQx`) was printed in the header and
+    in the source label of every row the `.env` decided, and a test expected
+    it. A protected value of any length is found anywhere now: both lines
+    are held back. The canary is in the folder's name and in no setting."""
+    canary = short_canary()
+    project = tmp_path / f"dir{canary}x"
+    project.mkdir()
+    (project / ".env").write_text("OLLAMA_LLM_MODEL=llama3\n", encoding="utf-8")
+    child = run_fresh(ENV_RESOLUTION, cwd=project, check=False, MY_PIN_PASSWORD=canary)
+    assert child.returncode == 0, child.stderr
+    assert canary not in child.stdout and canary not in child.stderr
+    assert "Where each setting comes from: <line not shown: it holds a protected value>" in (
+        child.stdout)
+    assert "  OLLAMA_LLM_MODEL: <row not shown: it holds a protected value>" in child.stdout
+
+
+def test_an_unreadable_project_env_in_a_folder_holding_a_short_pin_is_named_by_its_role(
+        tmp_path):
+    """The same case on the import-time path: config.py refuses a project
+    `.env` it cannot read before any other check runs, and names it by its
+    path unless that path holds a protected value — of any length, anywhere,
+    a PIN joined to a folder's name included. Then it is `the project's
+    .env`. Without one, the path is printed."""
+    canary = short_canary()
+    project = tmp_path / f"dir{canary}x"
+    project.mkdir()
+    (project / ".env").write_bytes(b"\xff\xfe\x00")
+    child = run_fresh(ENV_RESOLUTION, cwd=project, check=False, MY_PIN_PASSWORD=canary)
+    assert child.returncode == 2
+    assert canary not in child.stdout and canary not in child.stderr
+    assert "error: the project's .env cannot be read (UnicodeDecodeError)" in child.stderr
+    assert "Traceback" not in child.stderr
+    plain = run_fresh(ENV_RESOLUTION, cwd=project, check=False)
+    assert plain.returncode == 2
+    assert f"error: {project / '.env'} cannot be read (UnicodeDecodeError)" in plain.stderr
+
+
+@pytest.mark.parametrize("name, hidden", [
+    ("TOKENIZERS_PARALLELISM", False), ("HF_HUB_DISABLE_IMPLICIT_TOKEN", False),
+    ("KEYTIMEOUT", False), ("AYL_ALLOW_START_WITHOUT_KEY", False),
+    ("MY_SERVICE_PASSWORD", True), ("MY_API_KEY", True)])
+@pytest.mark.parametrize("value", ["false", "1"])
+def test_a_switch_is_known_by_its_name_and_never_by_its_value(tmp_path, name, hidden, value):
+    """`TOKENIZERS_PARALLELISM`, `HF_HUB_DISABLE_IMPLICIT_TOKEN` and zsh's
+    `KEYTIMEOUT` are named like credentials and are switches (the second
+    found in review, hiding five lines of twenty-four at `1`): they are not
+    protected, so the rows that
+    print `false` or hold a `1` are printed as they are. Found by the merge
+    gate: values like these were once exempt whatever variable held them, so
+    a password that is literally `false` printed inside `model-false`. The
+    same value under a credential's name is protected like any other."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, **{name: value},
+                      OLLAMA_LLM_MODEL=f"model-{value}", OLLAMA_EMBED_MODEL=f"bge-m3:{value}")
+    assert child.returncode == 0, child.stderr
+    for setting, shown in (("OLLAMA_LLM_MODEL", f"model-{value}"),
+                           ("OLLAMA_EMBED_MODEL", f"bge-m3:{value}")):
+        assert (f"  {setting}: <row not shown: it holds a protected value>" in child.stdout) is (
+            hidden)
+        assert (f"  {setting}={shown}  [exported]" in child.stdout) is not hidden
+
+
+@pytest.mark.parametrize("name", ["MY_SERVICE_PASS", "my_service_password", "SMTP_PASSWD",
+                                  "Db_Passphrase", "my_api_key", "github_token"])
+def test_a_credential_named_in_any_case_or_as_a_pass_is_protected(tmp_path, name):
+    """Found in review: the name rule matched only upper-case KEY, TOKEN,
+    SECRET and PASSWORD, so `MY_SERVICE_PASS=false`, `my_service_password`
+    and `SMTP_PASSWD` printed their value inside `model-false`. Names are
+    folded to upper case, and `PASS` covers PASSWORD, PASSWD, PASSPHRASE and
+    `_PASS`."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, **{name: "false"},
+                      OLLAMA_LLM_MODEL="model-false")
+    assert child.returncode == 0, child.stderr
+    assert "model-false" not in child.stdout and "model-false" not in child.stderr
+    assert "  OLLAMA_LLM_MODEL: <row not shown: it holds a protected value>" in child.stdout
+
+
+def _installer_secret_patterns() -> list[str]:
+    """The glob patterns of `is_secret_name` in scripts/install-mac.sh, read
+    from the script: the `case` arm that returns 0 inside that function."""
+    text = (REPO / "scripts" / "install-mac.sh").read_text(encoding="utf-8")
+    body = text[text.index("is_secret_name() {"):]
+    body = body[:body.index("\n}\n")]
+    arm = next(line for line in body.splitlines() if line.strip().endswith(") return 0 ;;"))
+    return [pattern.strip() for pattern in arm.strip()[:-len(") return 0 ;;")].split("|")]
+
+
+def test_every_name_the_installer_redacts_is_protected_here():
+    """The installer prints the same resolution before this package exists, and
+    redacts by `is_secret_name`, upper-casing the name first. Every name its
+    patterns match — in upper case and in lower case, with several fillers
+    for each `*` — is protected by `protected.is_protected_name` too, unless
+    it is one of the switches NOT_SECRET_NAMES exempts on purpose."""
+    import fnmatch
+
+    from ask_your_library import protected
+    patterns = _installer_secret_patterns()
+    assert {"*_API_KEY", "*_KEY", "*_TOKEN", "*_SECRET", "*PASSWORD*", "*_PASS"} <= set(patterns), (
+        patterns)
+    for pattern in patterns:
+        for filler in ("", "MY", "MY_SERVICE", "A1"):
+            name = pattern.replace("*", filler)
+            assert fnmatch.fnmatchcase(name, pattern)
+            for spelled in (name, name.lower(), name.title()):
+                assert (protected.is_protected_name(spelled)
+                        or spelled.upper() in protected.NOT_SECRET_NAMES), (pattern, spelled)
+
+
+@pytest.mark.parametrize("value", [" ", "  ", "\t"])
+def test_a_protected_value_of_whitespace_alone_hides_no_line(tmp_path, value):
+    """Found in review: a protected variable holding only whitespace hid every
+    line that has a space in it — all of them. It holds nothing printable, so
+    it is not looked for; its own row says only that it is set."""
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, MY_SERVICE_PASSWORD=value,
+                      OPENROUTER_API_KEY=value)
+    assert child.returncode == 0, child.stderr
+    assert "not shown: it holds a protected value" not in child.stdout
+    assert f"  OPENROUTER_API_KEY=<set, {len(value)} chars>  [exported]" in child.stdout
+    assert "Where each setting comes from, highest first: exported" in child.stdout
+
+
+@pytest.mark.parametrize("value, text, held", [
+    ("8zQ", "model-8zQ", True), ("8zQ", "model8zQ", True), ("8zQ", "8zQx", True),
+    ("8zQ", "8zQ", True), ("-8z", "model-8z", True), ("/", "a/b", True),
+    ("abcd", "xabcdx", True), (" 8zQ ", "model-8zQ", True),
+    ("8zQ", "https://h8zQ.example", True), ("False", "x False y", True),
+    ("1", "a 1 b", True), (" 8z\t", "model-8z", True), ("8zQ", "model", False),
+    ("False", "x false y", False), ("", "anything", False), ("   ", "a   b", False),
+    ("\t \n", "a\t \nb", False)])
+def test_what_counts_as_holding_a_protected_value(value, text, held):
+    """`protected.holds_protected`, the one rule: a protected value — as set,
+    or stripped of surrounding whitespace — anywhere in a text, whatever its
+    length or its look; an empty one, or one of whitespace alone, holds
+    nothing printable (found in review: matched, it hid every line with a
+    space). Only a variable's name decides whether it is protected, so the
+    same text is never held back for a variable named like a setting or like
+    a known switch."""
+    from ask_your_library import protected
+    assert protected.holds_protected([text], environ={"MY_SECRET": value}) is held
+    assert protected.holds_protected(["", text], environ={"MY_PASSWORD": value}) is held
+    for name in ("MY_SETTING", "TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
+                 "KEYTIMEOUT", "AYL_ALLOW_START_WITHOUT_KEY", "keytimeout"):
+        assert protected.holds_protected([text], environ={name: value}) is False
+
+
+@pytest.mark.parametrize("content, said", [
+    (b"OLLAMA_URL\n", "$AYL_HOME/config.env, line 1: no = on the line"),
+    (b"\xff\xfe\x00", "$AYL_HOME/config.env cannot be read (UnicodeDecodeError)")],
+    ids=["malformed", "unreadable"])
+def test_a_bad_config_env_under_a_protected_ayl_home_is_named_by_its_setting(tmp_path, content,
+                                                                             said):
+    """Found in review: config.py refuses a malformed or unreadable
+    `config.env` at import, before `--print-env-resolution` or any other
+    check runs, and named the file by its path, which is made from AYL_HOME.
+    An AYL_HOME holding a protected value — here across a `//` that the path
+    collapses, so only the raw value holds it whole — is named
+    `$AYL_HOME/config.env` instead. Without one, the path is printed."""
+    import secrets
+    parts = ["cnry" + secrets.token_hex(6) for _ in range(2)]
+    ayl_home = f"{tmp_path}/{parts[0]}//{parts[1]}"
+    os.makedirs(ayl_home)
+    Path(ayl_home, "config.env").write_bytes(content)
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=ayl_home,
+                      MY_SERVICE_TOKEN=f"{parts[0]}//{parts[1]}")
+    assert child.returncode == 2
+    for part in parts:
+        assert part not in child.stdout and part not in child.stderr
+    assert f"error: {said}" in child.stderr and "Traceback" not in child.stderr
+    plain = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=ayl_home)
+    assert plain.returncode == 2
+    assert f"{Path(ayl_home) / 'config.env'}" in plain.stderr
+
+
+def test_a_bad_config_env_under_an_ayl_home_joined_to_a_short_pin_is_named_by_its_setting(
+        tmp_path):
+    """The same rule for config.py's import-time errors: a one- to
+    three-character protected value joined to a folder's name in AYL_HOME
+    (`home8zQ`) is no token of the printed path, and is found in AYL_HOME's
+    raw value."""
+    canary = short_canary()
+    ayl_home = tmp_path / f"home{canary}"
+    ayl_home.mkdir()
+    (ayl_home / "config.env").write_text("OLLAMA_URL\n", encoding="utf-8")
+    child = run_fresh(ENV_RESOLUTION, cwd=tmp_path, check=False, AYL_HOME=str(ayl_home),
+                      MY_PIN_PASSWORD=canary)
+    assert child.returncode == 2
+    assert canary not in child.stdout and canary not in child.stderr
+    assert "error: $AYL_HOME/config.env, line 1: no = on the line" in child.stderr
+
+
 # --- the two child processes, as they are started -------------------------------------
 
 def test_the_demo_build_and_the_doctor_are_started_with_these_arguments(monkeypatch, tmp_path):
@@ -792,7 +1154,7 @@ def test_the_preflight_s_ollama_texts_carry_no_credential(monkeypatch):
     monkeypatch.setattr(preflight, "OLLAMA_URL", CREDENTIAL_URL)
     monkeypatch.setattr(preflight, "LLM_BACKEND", "ollama")
     monkeypatch.setattr(preflight, "DB_PATH", Path("/nonexistent/index"))
-    monkeypatch.setattr(config, "_db_confirmed", True)
+    monkeypatch.setattr(config, "_db_notice_said", True)
     for fake in (Tags(down=True), BadTags()):
         monkeypatch.setattr(preflight, "requests", fake)
         problems = preflight.check_environment(db_path=Path("/nonexistent/index"))
@@ -853,8 +1215,13 @@ def test_a_typo_in_embed_backend_from_a_dotenv_is_refused_with_its_source(machin
     monkeypatch.setenv("EMBED_BACKEND", "ollma")
     assert init("--no-demo") == 2
     err = capsys.readouterr().err
-    assert f"EMBED_BACKEND='ollma' [{dotenv}] is not a backend" in err
-    assert "one of ollama, openrouter" in err
+    assert f"EMBED_BACKEND [{dotenv}] is not a backend" in err
+    assert "one of ollama, openrouter, and the value set is neither (not shown)" in err
+    assert "ollma" not in err, "the value is not echoed: a .env may interpolate a key into it"
+    # Where every other command refuses it: at its start, since config.py
+    # refuses a bad backend at import, and no longer at the first embedding.
+    assert "Every command would refuse this configuration at its start" in err
+    assert "unknown embedding backend" not in err
     assert machine.tags.calls == 0 and machine.pulls == [] and not machine.home.exists()
 
 

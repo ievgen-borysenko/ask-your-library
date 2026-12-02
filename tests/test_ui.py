@@ -1308,3 +1308,115 @@ def test_the_smoke_run_skips_by_default_and_is_an_error_where_ci_requires_it(tmp
     output = required.stdout + required.stderr
     assert "AYL_UI_SMOKE_REQUIRED=1" in output and "chromium is not installed" in output
     assert "skipped" not in required.stdout.splitlines()[-1]
+
+
+# --- the web chat's two places for the reader's text (ADR-032) ------------------
+
+def _ui_env(monkeypatch, chainlit_dir):
+    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "test-secret")
+    monkeypatch.setenv("AYL_ALLOW_DEFAULT_LOGIN", "1")
+    monkeypatch.setenv("AYL_ALLOW_START_WITHOUT_KEY", "1")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(chainlit_dir))
+    from ask_your_library import home
+    monkeypatch.setattr(home, "_announced", set())
+
+
+@pytest.mark.parametrize("sink", ["chat database", "scratchpads"])
+def test_a_server_started_directly_refuses_a_work_tree_before_it_writes_anything(
+        monkeypatch, tmp_path, sink):
+    """`chainlit run app.py` without `ayl ui`: the chat database's folder and
+    the scratchpads are checked at import, before the folder is created, the
+    auth secret minted or the database opened — the same check `ayl ui` made."""
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    chat = (repo if sink == "chat database" else tmp_path) / "ui" / ".chainlit"
+    _ui_env(monkeypatch, chat)
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str((repo if sink == "scratchpads" else tmp_path)
+                                              / "pads"))
+    sys.modules.pop(UI_MODULE, None)
+    try:
+        with pytest.raises(SystemExit) as refused:
+            importlib.import_module(UI_MODULE)
+    finally:
+        sys.modules.pop(UI_MODULE, None)
+    message = str(refused.value.code)
+    assert "inside the git work tree" in message and "AYL_ALLOW_WORK_TREE=1" in message
+    assert ("AYL_CHAINLIT_DIR" if sink == "chat database" else "ASK_SCRATCH_DIR") in message
+    assert not chat.exists(), "no folder, no auth secret, no chat database"
+
+
+def test_a_server_started_directly_inside_a_work_tree_runs_with_the_override(
+        monkeypatch, tmp_path, capsys):
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    _ui_env(monkeypatch, repo / "ui" / ".chainlit")
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str(repo / "pads"))
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    sys.modules.pop(UI_MODULE, None)
+    try:
+        module = importlib.import_module(UI_MODULE)
+        assert module.CHAT_DB_PATH == repo / "ui" / ".chainlit" / "chat.db"
+        assert module.CHAT_DB_PATH.is_file()
+    finally:
+        sys.modules.pop(UI_MODULE, None)
+    err = capsys.readouterr().err
+    assert err.count("note: AYL_ALLOW_WORK_TREE=1, so the web chat's database") == 1
+    assert err.count("note: AYL_ALLOW_WORK_TREE=1, so the scratchpads") == 1
+
+
+def test_a_server_started_directly_refuses_a_link_at_its_chat_database_into_a_work_tree(
+        monkeypatch, tmp_path, capsys):
+    """SQLite follows a symlink at `chat.db`, so a folder outside any work tree
+    is not enough: the import judges the database file resolved and refuses
+    before it is opened. With the override the server starts, and the
+    database is the file the link names, on purpose."""
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "history.db").write_bytes(b"")
+    chat = tmp_path / "ui" / ".chainlit"
+    chat.mkdir(parents=True)
+    (chat / "chat.db").symlink_to(repo / "history.db")
+    _ui_env(monkeypatch, chat)
+    monkeypatch.setenv("ASK_SCRATCH_DIR", str(tmp_path / "pads"))
+    sys.modules.pop(UI_MODULE, None)
+    try:
+        with pytest.raises(SystemExit) as refused:
+            importlib.import_module(UI_MODULE)
+    finally:
+        sys.modules.pop(UI_MODULE, None)
+    assert f"{chat / 'chat.db'} resolves to" in str(refused.value.code)
+    assert (repo / "history.db").read_bytes() == b"", "the database was never opened"
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    sys.modules.pop(UI_MODULE, None)
+    try:
+        importlib.import_module(UI_MODULE)
+    finally:
+        sys.modules.pop(UI_MODULE, None)
+    assert (repo / "history.db").stat().st_size > 0
+    assert capsys.readouterr().err.count("note: AYL_ALLOW_WORK_TREE=1, so the web chat's "
+                                         "database") == 1
+
+
+def test_the_starters_never_open_an_index_the_work_tree_rule_refuses(ui, monkeypatch, tmp_path):
+    """The starters endpoint is answered before `on_chat_start`'s preflight,
+    so it makes the work-tree check every command makes first: an index
+    inside a work tree is never read without the override, and the screen
+    gets no catalogue starters; with the override the catalogue is read."""
+    from ask_your_library import config, home, nodes
+    repo = tmp_path / "notes"
+    (repo / ".git").mkdir(parents=True)
+    choice = config.DbPathChoice(repo / "index", 1, "named")
+    monkeypatch.setattr(config, "DB_CHOICE", choice)
+    monkeypatch.setattr(config, "DB_PATH", choice.path)
+    opened = []
+    books = _books("Dracula — Bram Stoker", "Frankenstein — Mary Shelley")
+    monkeypatch.setattr(nodes, "list_books", lambda: opened.append(config.DB_PATH) or books)
+    monkeypatch.setattr(ui.cl, "Starter", lambda label, message: (label, message))
+    refused = asyncio.run(ui.chat_starters(None, "en-US"))
+    assert opened == [], "the catalogue of a refused index was read"
+    assert "How does it end — in Dracula, or in Frankenstein?" not in [m for _, m in refused]
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    monkeypatch.setattr(home, "_announced", set())
+    allowed = asyncio.run(ui.chat_starters(None, "en-US"))
+    assert opened == [repo / "index"]
+    assert "How does it end — in Dracula, or in Frankenstein?" in [m for _, m in allowed]

@@ -2,11 +2,102 @@
 
 ## Unreleased
 
+- **The reader's text is refused inside a git work tree at every place it is written, whatever path
+  names it, with one override (#200,
+  [ADR-032](adr/README.md#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override),
+  amending ADR-026).** Only the default index, the demo library, `config.env` and the local cards
+  were refused inside a repository; a path the reader named was obeyed. Since 0.5.0 the index is the
+  reader's own books, so the refusal now follows that text: the index under every rule that chooses
+  it (`LIBRARY_DB_PATH`, the old `data/lancedb`, the default, `--db`), the scratchpads (`ayl ask`
+  before its first question and the web chat at its start, then each question's scratchpad where
+  it lands, when it is created and at every append, which writes to that one file or nowhere), the
+  web chat's database and auth secret (`ayl ui`, and `app.py` started directly, before anything is
+  written; a checkout's old `.chainlit/chat.db` included), a backup's destination, a restore's
+  index, and its chat database when the restore will write one (one already there without
+  `--force` is left alone and does not stop the index), each before anything is created or moved,
+  and each file the demo build writes into a cache named with `--cache-dir`, where it lands, so a
+  link left at a file's name is not written through: MLX Whisper writes a transcript into a
+  private staging folder in the system's temp folder, held by a descriptor, and the transcript is
+  published to the cache through `home.write_private` when the child has returned (the staging
+  folder is removed wherever it went), and a rename
+  (`--refetch`) is judged by the folders that hold its two names, since it moves a link and never
+  follows one. Read commands are refused too: `ayl ask`,
+  `ayl doctor` and `ayl books` exit 1 over an index inside a work tree. One shared check
+  (`home.refuse_in_work_tree`) does it everywhere, and refuses a path under a folder it cannot
+  search as one it could not check (it looks with `os.stat`: from Python 3.14 `Path.exists`
+  answers False there, which would read as "no work tree"); the refusal names the variable that moves that
+  one kind of file (`LIBRARY_DB_PATH`, `ASK_SCRATCH_DIR`, `AYL_CHAINLIT_DIR`) and the one override,
+  `AYL_ALLOW_WORK_TREE=1` (exactly `1`; read through the usual precedence, per call), which lets
+  every sink through with one stderr line per process and kind, never at `--help`. An old
+  `data/lancedb` refused in a checkout carries its move, with the override on the backup that reads
+  it out. The local cards keep a second check the override does not reach: none is ever written
+  inside this repository, in its tree or in any other work tree of it (a `git worktree add` sibling,
+  told apart by the git directory they share, compared by device and inode so a path spelled in
+  another case is no way round it, and a folder that cannot be searched counted as inside it),
+  the licence boundary of the NoDerivatives works; nor is one
+  ingested into an index there (`ingest_demo_corpus.py --stage cards`, any card read from outside
+  the repository counting as local). A
+  0.5.x setup with any of these inside a repository stops at its first command:
+  [upgrading](upgrading.md#from-05x-to-060) has the moves. No file is written by opening a name
+  that is already there: the demo cache's prepared texts, downloads and audio, a restored chat
+  database and a scratchpad whose name is reused are each a new file renamed over the name, so a
+  hard link at a name leaves the file it shares an inode with as it was; a scratchpad's descriptor
+  is held while its question runs, so a file made again at its name cannot be given its inode
+  number and pass for it. The restored chat
+  database is published through its folder judged when it is written, not when the restore
+  began; the ingest lock file and the web chat's auth secret are opened without following a link
+  and refused when they have a second name; a backup judges the chat database's journal files
+  (`-wal`, `-shm`, `-journal`) and, called directly, its own index; the cards stage locks, judges
+  and writes the one index it resolved, refusing one whose path changed while the cards were
+  embedded; and the demo build's prepare stages no longer refuse an index they never open. A
+  failure line over its 500 characters shortens its paths before it cuts any words, so a refusal
+  keeps its reason and its remedy. The UI smoke test keeps its server's
+  state in the system temp directory, not under a `--basetemp` inside the checkout.
+  The eval harness's output (reports, sidecars, scratchpads, plan recordings, the ablation's
+  artifact) is not covered yet: it is tracked in #209.
 - **The locked OpenTelemetry packages are updated for an advisory.** `uv.lock` moves
   opentelemetry-api 1.45.1 to 1.45.2 (GHSA-mf5v-w3w3-f6cg), with opentelemetry-sdk 1.45.2 and the
   0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in
   only with the `ui` extra, through Chainlit's tracing dependency. No constraint in
   `pyproject.toml` changes.
+- **No line of `ayl init --print-env-resolution` prints a protected value.** A project `.env` may
+  interpolate a key into any setting (`OLLAMA_LLM_MODEL=${OPENROUTER_API_KEY}`), or into `AYL_HOME`
+  and so into the `config.env` path a row names as its source, and those lines printed it while the
+  key's own row was masked. Every line now goes through one check against the values of the
+  variables named as protected (`KEY`, `TOKEN`, `SECRET`, `PASS` — `PASSWORD`, `PASSWD`,
+  `PASSPHRASE` — in any case, every name the installer redacts included): a line that holds one is
+  replaced whole by a line naming only its setting. Every line is judged by the raw value of each
+  setting it was made from as well as by what it prints: an endpoint is printed as its scheme and
+  host, and a path made from `AYL_HOME` or `LIBRARY_DB_PATH` (the header, a `config.env` source,
+  the index) normalised (`//` and `/./` collapsed, `..` resolved), so either could hold part of a
+  key and not the whole one. A protected value of any length is found anywhere, in the printed
+  line as in those raw values: a PIN joined to an interpolated model name (`model8zQ`) or to the
+  name of the folder the project `.env` was found in (`dir8zQx`) hides the line. The cost is
+  accepted: a one- to three-character value turns up in many lines by chance and hides each of
+  them, which never prints a value; a value of whitespace alone holds nothing printable and is
+  not looked for. Only a variable's name exempts it — `TOKENIZERS_PARALLELISM`,
+  `HF_HUB_DISABLE_IMPLICIT_TOKEN`, zsh's `KEYTIMEOUT` and `AYL_ALLOW_START_WITHOUT_KEY` are
+  switches — and no value does, so a
+  password that is literally `false` is protected like any other. The error a malformed or unreadable `config.env` or
+  project `.env` stops every command with, before any check runs, names the file
+  `$AYL_HOME/config.env` or `the project's .env` when its path holds a protected value, and the
+  refusals and override lines of the work-tree boundary (the old defaults' moves and notices
+  included) name the kind of file and its setting instead of a path that, or whose `AYL_HOME` or
+  own setting, holds one (`home.screened`). The report lines and refusals of `ayl doctor`, `ayl
+  books`, `ayl init`, `ayl add`, `ayl backup`, `ayl restore` and the preflight that name an index,
+  a backup, a chat database or a configuration file (`index:`, `Database not found:`, `your
+  index:`, `would write`, `backup written to`, `index restored to`) say
+  `(path not shown: ...)` in place of such a path (`home.shown_path`), as do the `--help` of every
+  verb that names the configured index or `CHAINLIT_HOST`, the web chat's chat-schema warnings and
+  the catalogue's errors. `ayl init` and the
+  configuration no longer echo the value of a mistyped `LLM_BACKEND`, `EMBED_BACKEND` or
+  `LLM_REASONING` either, nor of a numeric setting, whether it does not parse or parses and is out
+  of range (`MAX_CLARIFY_CANDIDATES` above 5, a `CHAPTER_SCAN_CHARS` below `CHAPTER_HIT_CHARS`):
+  the error names the setting and what it may be; nor does `ayl ui` echo a refused `--host` /
+  `CHAINLIT_HOST`. A mistyped or blank
+  `EMBED_BACKEND` now stops every command at its start, with one line and exit status 2: it was
+  read as it stood, and the preflight of `ayl doctor`, `ayl books` and `ayl ask` printed it inside
+  a table name. Pre-existing; found in the review of #206.
 
 ## 0.5.2 (2026-11-13)
 

@@ -5,14 +5,14 @@ what it was measured to buy. They were written from the code rather than ahead o
 describe the system as built; where a variant was tried and dropped, the rejected variant is part
 of the record, because it is usually the more useful half.
 
-Thirty-one decisions, in the order they were taken. ADR-016 is written out as a file of its own
+Thirty-two decisions, in the order they were taken. ADR-016 is written out as a file of its own
 because it changed the planner's contract and added a node to the graph; the rest are summarised
 here. ADR-017 to ADR-023 were recorded on 2026-09-16, after the fact: a review of this tree found
 seven decisions the code had made and no record named. The four that constrain what may be built
 next are written out below; the other three are reserved as stubs — number, title, one sentence —
 to be written when the code they describe is next touched, so that the numbering is taken and the
-decision is not forgotten. ADR-024 and ADR-025 were taken on 2026-09-17, ADR-026 on 2026-09-25, ADR-027 to ADR-029 on 2026-10-02, ADR-030 on 2026-10-03 and ADR-031 on 2026-10-05,
-each written out with the code it describes. The measurements are not repeated in full: the reports under
+decision is not forgotten. ADR-024 and ADR-025 were taken on 2026-09-17, ADR-026 on 2026-09-25, ADR-027 to ADR-029 on 2026-10-02, ADR-030 on 2026-10-03, ADR-031 on 2026-10-05 and ADR-032 on
+2026-11-30, each written out with the code it describes. The measurements are not repeated in full: the reports under
 [`docs/eval-results/`][reports] are the primary record, and each entry below names the one that
 carries its numbers. Reports of
 intermediate development runs were not exported with this repository; where a decision was measured
@@ -1294,6 +1294,11 @@ builds for the reader points, and nothing of it defaults into the working direct
 | local cards of the engineer's shelf | `$AYL_HOME/cards/tech` | — | yes |
 | the private shelf: the reader's own books, as an index | `$AYL_HOME/index`, filled by `ayl add` from .txt, .md, .epub ([ADR-029](#adr-029-epub-is-read-with-the-standard-library-as-untrusted-input-and-drm-is-refused)) and .pdf ([ADR-030](#adr-030-pdf-is-read-through-its-text-layer-with-pypdf-in-a-child-process-bounded-from-outside-and-encryption-is-refused)); the files stay where they are, and no card is generated for them | `LIBRARY_DB_PATH` | yes, as the index |
 
+*Amended 2026-11-30 by [ADR-032](#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override):* the last column no longer holds. Every row is
+refused inside a git work tree whatever decided its path — the default, the explicit override in
+the third column, or a flag — and so are a backup destination and the demo library;
+`AYL_ALLOW_WORK_TREE=1` is the one override. The table is kept as the decision of 2026-09-25.
+
 What is **not** moved by default: the demo corpus's downloads and prepared texts (`data/raw/`,
 `data/prepared/`), which `scripts/ingest_demo_corpus.py` stages in the checkout when it is run
 directly. The corpus pin job in CI and every developer checkout depend on that layout, and they
@@ -1308,6 +1313,9 @@ the committed `corpus/toc/` included, which only a direct run regenerates. Nor t
 1. `LIBRARY_DB_PATH` set → that path, as written, always. No `AYL_HOME`, no git-work-tree check,
    no notice. It is the developer's and CI's escape hatch, and the test suite's: `tests/conftest.py`
    pins it per process. (A blank value is unset; `Path("")` was the working directory itself.)
+   *Amended 2026-11-30 by [ADR-032](#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override):* "no git-work-tree check" no longer holds. The
+   path is still obeyed as written, and is then refused inside a work tree like the default, as an
+   index named with `--db` is; clause 2's is too.
 2. Unset, and `<cwd>/data/lancedb` holds `transcripts_<EMBED_BACKEND>` → that index, where it is,
    and one line on stderr per process: the new default, this path, and the move as the two
    commands `ayl backup <dir>` and `ayl restore <dir>/<timestamp> --db … --chat-db …`. A
@@ -1363,7 +1371,8 @@ checkout by default; what is not enforced is the case where the reader moved `AY
 Revisit if the private shelf makes those passages the reader's own books by default. *Note,
 0.5.0:* that condition is now met — the demo library is opt-in (ADR-028) and `ayl add` reads the
 reader's EPUB and PDF (ADR-029, ADR-030), so the index a first run builds is the reader's own
-books — and the decision is unchanged in this release; the revisit is open.
+books — and the decision is unchanged in this release; the revisit is open. *Closed 2026-11-30
+by [ADR-032](#adr-032-every-write-sink-is-refused-inside-a-git-work-tree-with-one-override),* which takes the plan's side for every sink.
 
 When only a folder under `AYL_HOME` is a symlink into a checkout — `$AYL_HOME/index` linked into
 one, `AYL_HOME` itself outside — the refusal names that folder and what it resolves to rather than
@@ -1833,6 +1842,135 @@ and the reader side, which reads such an unstamped table on dims alone under an 
 it was built before stamps existed, are tracked separately in a follow-up issue, #157.
 Measurement: the issue's case replayed as a test (a fake 4-dimension embedder whose vector sign
 marks the model, the publish copy raising `KeyboardInterrupt`), no eval report.
+
+## ADR-032: Every write sink is refused inside a git work tree, with one override
+
+Status: accepted (2026-11-30, #200). Amends [ADR-026](#adr-026-ayl_home-is-the-home-of-everything-built-on-this-machine-the-index-the-scratchpads-the-chat-database-the-private-shelf),
+whose revisit condition 0.5.0 met.
+
+ADR-026 refused a git work tree for the DEFAULT index and for the folders `home.private_dir`
+names, and obeyed every path a reader named: `LIBRARY_DB_PATH` "always, as written", `--db`, a
+scratchpad folder, the chat database's folder, a backup destination. It recorded the
+counter-argument and the condition to revisit: a scratchpad holds the retrieved passages verbatim,
+a chat database answers that quote them, and once the private shelf makes those passages the
+reader's own books by default, the split by path setting protects the wrong thing. 0.5.0 made it
+so (ADR-028 to ADR-030): the index a first run builds is the reader's purchased books. The audit
+of 2026-10-04 rated this the one architectural risk to settle before real books are indexed, and
+the decision of 2026-10-05 was to refuse by content at every write sink, with one named override.
+
+**Decision.** Every place this machine writes the reader's text is refused when its path resolves
+inside a git work tree, whatever decided the path, before anything is created, moved or written.
+One function does it (`home.refuse_in_work_tree(path, kind)`), and every sink calls it.
+
+**Scope: the reader's sinks; the eval harness is #209.** #200 covers the sinks in the table
+below: the index under any clause and `--db`, the scratchpads of `ayl ask` and the web chat, the
+chat database, a backup and a restore, the demo build and its cache, the local cards, and
+`config.env`. The eval harness's output — its reports and JSON sidecars, its scratchpads, the
+plan recordings and the ablation's published artifact — is NOT covered yet: it is tracked in
+[#209](https://github.com/ievgen-borysenko/ask-your-library/issues/209), whose design makes every
+eval output a sink with no demo exemption. Until then the harness writes where it always has.
+
+| Sink | Path decided by | Checked | Smaller way out the refusal names |
+|---|---|---|---|
+| the index | `LIBRARY_DB_PATH` (clause 1), the old `data/lancedb` (clause 2), `$AYL_HOME/index` (clause 3), `--db` | where a command first opens it: `config.confirm_db_path` (clauses 1-3), `preflight.check_environment` (with `--db` too), `ayl add` / `doctor` / `backup` / `restore`, `ayl init` step 5 (which never opens an old index it refuses, nor the clone's own one), the demo build, and the web chat's starters (`app.starter_catalogue`), which are read before any chat's preflight | `LIBRARY_DB_PATH`, or `--db` for one command; clause 2's refusal also carries the move as commands |
+| the scratchpads | `ASK_SCRATCH_DIR`, else `$AYL_HOME/scratch` | `ayl ask` after its preflight, before the first question; the web chat at its start; then every question's scratchpad, where it lands: the folder when the file is created (`home.create_scratchpad`, which the CLI and the web chat share through the runner), and the file at each append, which writes only to the file the question created (`home.append_scratchpad`) | `ASK_SCRATCH_DIR` |
+| the chat database and auth secret | `AYL_CHAINLIT_DIR`, else a checkout's old `.chainlit/chat.db`, else `$AYL_HOME/ui/.chainlit` | `ayl ui` before anything of the web chat is written (`launcher.refuse_work_tree`), and `app.py` at its import, before the folder, the secret or the database; the folder, and `chat.db` and its journal files resolved, since SQLite follows a link at the name | `AYL_CHAINLIT_DIR`; the old checkout file's refusal carries its move |
+| a backup | the `ayl backup` destination, and the chat database it copies | the destination before the timestamped folder is created; the chat database (resolved) before it is opened, since it is opened read-write and a WAL checkpoint writes | another destination; `AYL_CHAINLIT_DIR` / `--chat-db` |
+| a restore | `--db` / the configured index, `--chat-db` / the chat database's place | both, before anything is moved aside or written (the chat target only when the restore will write it: the backup holds a chat database, and there is none at the target or `--force` replaces it; one left alone does not stop the index): the index as it is opened and the folder its copy is staged, locked and swapped in (resolved; a dangling link at the target is refused), and the chat target's folder resolved, where the copy is staged and `os.replace`d over the name, plus the name resolved | `--db`, `--chat-db` |
+| the demo library and its cache | `$AYL_HOME/demo/`, or the demo script's `--cache-dir` | `ayl init` before the build; the script itself for a named `--cache-dir`, the folder and its `raw/` and `prepared/` resolved, before the first write, then each file and folder it writes there, resolved, right before it; a Whisper transcript is staged in a private folder of the system's temp folder and published through `home.write_private` (without one, the checkout's own `data/` is the developer's layout, ADR-026) | `AYL_HOME`, another `--cache-dir` |
+| `config.env` | `$AYL_HOME/config.env` | `ayl init` step 4, through `home.write_private` | `AYL_HOME` |
+| the engineer's shelf's local cards | `$AYL_HOME/cards/tech/` | `scripts/fetch_tech_shelf.py`, folder and file; inside this repository refused whatever the override says (below) | `AYL_HOME` |
+| (not yet) the eval harness's output | `EVAL_RESULTS_DIR`, else `eval/results/`; the plan recordings; the ablation's artifact | not checked: #209 (its scratchpads are created with `scratch_is_a_sink=False`, below) | — |
+
+`home.write_private` keeps its two other guards unchanged: a symlink at the file's name is refused
+whatever the override says, and the folder is checked again right before the rename, now with the
+override honoured the same way as the first check. A symlink anywhere above is resolved first, as
+before, so a link outside a checkout that points into one is inside it. A path is judged as its
+writer opens it, and the check expands nothing itself: a command flag (`--db ~/x`) is expanded by
+its command, while a `~` in `LIBRARY_DB_PATH` is kept literal, which a restore's file moves take as
+`<cwd>/~/x` and LanceDB expands to `$HOME/x`, so both are judged. The consent is read on every call,
+never remembered: only the clause-2 notice is said once per process.
+
+**One override, `AYL_ALLOW_WORK_TREE=1`, and why exactly one.** A reader who keeps a work tree on
+purpose (a private notes repository, a Codespace whose home is under `/workspaces`, a developer's
+throwaway index) sets one variable, read through the usual precedence (ADR-027) and per call, never
+at import. Exactly `1`, the raw value with nothing stripped; ` 1`, `true`, `0` and blank are unset,
+so nothing a reader did not mean as consent reads as one. `ayl init --print-env-resolution` shows
+its state (`1 (set)`, `ignored: not 1`), never its value, which a `.env` may interpolate from
+anything, a key included. With it a write goes through, and one line on stderr per process and kind
+names the path, the work tree and the variable; `--help` and `--version` say nothing, since nothing
+is checked at import. That line, every refusal, and every other line this boundary prints about a
+path go through one screen (`home.screened`): when the path, or the raw `AYL_HOME` or kind's
+variable it was made from, holds a protected value (`protected.holds_protected`), a fixed line
+names the kind of file and its setting instead. Both checks fail closed: a folder on the way that
+cannot be searched, where a `.git` cannot be looked for, is refused as a folder that could not be
+checked whatever the override says, and counts as this repository for the licence rule. One switch, because the consent is one thing — "my books' text may sit where
+`git add` reaches it" — and a switch per sink would be seven decisions with the same answer and
+seven chances to forget one; the smaller, per-sink change already exists and is better: the variable
+that moves that one kind of file out of the tree, which every refusal names first.
+
+**The one place the override does not reach.** A local card of the engineer's shelf is a
+model-written card of a NoDerivatives work, and none is ever written inside this repository — its
+tree, or any other work tree of the same repository (a `git worktree add` sibling, or the main
+checkout seen from one), told apart by the git directory they share (`home.in_repository`, which
+compares folders by device and inode, never by spelling: a path in another case on a
+case-insensitive file system, or a symlinked alias, is still this repository) —
+whatever its `cards:` says and whatever `AYL_ALLOW_WORK_TREE` says
+(`fetch_tech_shelf.refuse_in_this_repository`, run before the shared check in `local_cards_dir`,
+`card_path` and `write_card`, so a reader there is told this rule, not to set an override that would
+not help). An index row holds a card's text as much as the card file does, so the cards stage of
+`ingest_demo_corpus.py` judges the same rule at the index: no local card (`card_kind: local`, or any
+card read from outside this repository, where local cards are kept) is ingested into an index inside
+it, checked before the shared refusal and again before the write, in both folders a leading `~` of
+`LIBRARY_DB_PATH` names. The override is the reader's consent about their own text in a work tree of their own;
+the licence boundary is the repository, and that consent cannot be given for the work's licensor in
+the project's public repository. In a work tree of any other repository the override lets a local
+card through like every other sink. The writer makes the same check itself (`home.write_private` with `forbid_under`),
+on the folder it opens and the path its descriptor holds, before the first byte and again right
+before the rename, so a card folder link retargeted into the repository after the shelf's own check
+is refused there too.
+
+**Read commands are refused too.** `ayl ask`, `ayl doctor` and `ayl books` only read the index, and
+the preflight reports an index inside a work tree as a problem for them (status 1), as it did for a
+default there. The text is already one `git add` from a commit when a command reads it, and a reader
+who only ever asks would otherwise never hear about it; and a command that "only reads" writes as
+well (the scratchpad of every question, the staging recovery a backup runs). The cost lands on the
+move: `ayl backup` opens the index it copies, so
+a 0.5.x index inside a work tree is copied out with the override on that one command, which is how
+the refusal of clause 2 and the upgrade page spell it.
+
+**What is not detected.** A `.git` directory or file in the path or above it is what marks a work
+tree. A bare-repository setup whose work tree is elsewhere (`git --git-dir=~/.dotfiles
+--work-tree=~`), a `GIT_DIR` / `core.worktree` pointing from outside, another version-control system,
+and a synced folder are not detected, and a folder that becomes a work tree after a command checked
+it is caught only by the next command (or, for a `write_private` file, by its re-check, and for a
+scratchpad by the next question or append). With a bare
+repository tracking the home folder, point `AYL_HOME` at a folder it does not track.
+
+**What is not a sink.** The demo corpus's downloads and prepared texts (`data/raw/`,
+`data/prepared/`, public-domain sources pinned by the manifest) and the committed inputs are not
+checked: they are derived from the repository's own inputs, not the reader's books. The eval
+harness's output is not checked either, but not because it is safe: a run over a library of the
+reader's writes that library's passages into `EVAL_RESULTS_DIR`, in the checkout by default. It
+is out of this decision's scope and tracked in #209. One hook keeps it where it was before the
+runner judged every scratchpad: `runner.run_question(..., scratch_is_a_sink=False)`, which only
+`eval/run_agent_eval.py` passes, leaves its scratchpads out of the per-question check
+(`home.create_scratchpad(..., judged=False)`). #209 removes that argument. The web chat's Chainlit configuration, translation and welcome page are
+generated from the package; they are written only after the chat database's check has passed.
+
+**Consequences.** A 0.5.x setup with any of these inside a work tree stops at its first command:
+`LIBRARY_DB_PATH` pointing into one, an index at the old `data/lancedb` in a checkout (clause 2),
+`ASK_SCRATCH_DIR` or `AYL_CHAINLIT_DIR` there, a checkout's old `.chainlit/chat.db`, or `AYL_HOME`
+itself in one. The refusal names the way out; [the upgrade page](../upgrading.md#from-05x-to-060)
+gives the moves as commands. Nothing is moved by the code. A developer who keeps a throwaway index
+inside a checkout sets the override (a `data/lancedb` that is a symlink to a folder outside
+resolves outside and passes as it is). CI and the test suite run without it: the suite pins it
+blank, and the UI smoke job's server, whose state sat under a `--basetemp` inside the checkout,
+keeps it in the system temp directory instead. Rejected: keeping ADR-026's split by path setting
+(it guards the setting, not the content); refusing only writes (above); a per-sink override
+(above); treating a path `git check-ignore` reports as ignored as safe (`.gitignore` is not a
+boundary, ADR-026). Measurement: none; `tests/test_work_tree_boundary.py` holds one test per sink
+for the refusal and the override.
 
 [reports]: ../eval-results/
 [backlog]: ../backlog.md

@@ -103,7 +103,8 @@ def test_starter_runs_every_stage_over_the_subset_and_its_cards(monkeypatch):
                         lambda backend, book, ids, known=None:
                         seen.setdefault("ingest", (backend, book, ids, known)))
     monkeypatch.setattr(demo, "ingest_cards_table",
-                        lambda backend, dirs=None, only=None: seen.setdefault("cards", (dirs, only)))
+                        lambda backend, dirs=None, only=None, index=None:
+                        seen.setdefault("cards", (dirs, only)))
     monkeypatch.setattr(demo, "ingest_lock", lambda *a, **k: contextlib.nullcontext())
     demo.main(["--starter", "--backend", "ollama"])
     ids = [e["id"] for e in STARTER]

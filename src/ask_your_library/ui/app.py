@@ -40,7 +40,6 @@ import logging
 import os
 import sys
 import re
-import secrets
 import contextlib
 import sqlite3
 import stat
@@ -65,6 +64,8 @@ from ask_your_library.fake_backend import install_fake_backend
 install_fake_backend()
 
 from ask_your_library import nodes                                  # noqa: E402
+from ask_your_library import config                                 # noqa: E402
+from ask_your_library.home import WorkTreeRefusal                   # noqa: E402
 from ask_your_library.chat_db import check_and_record                # noqa: E402
 from ask_your_library.graph import build_graph                      # noqa: E402
 from ask_your_library.i18n import (LANG, get_lang, set_lang, source_word,  # noqa: E402
@@ -150,6 +151,17 @@ SCRATCH_DIR = launcher.scratch_dir()
 # writes it, and two spellings of one rule disagreed the moment one of them
 # learnt to expand a `~`.
 CHAINLIT_DIR = launcher.chainlit_dir()
+# Both folders hold the reader's text — the chat database every question and
+# answer, the scratchpads the retrieved passages — so neither is written inside
+# a git work tree (ADR-032): checked here, before the folder is created, the
+# auth secret minted or the database opened, for a server started with
+# `chainlit run` directly as much as for one `ayl ui` prepared (which checked
+# the same two already). A refusal at import is a SystemExit with the sentence,
+# like the password and key gates below.
+try:
+    launcher.refuse_work_tree()
+except WorkTreeRefusal as _refusal:
+    raise SystemExit(str(_refusal)) from None
 if not os.environ.get("AYL_CHAINLIT_DIR") and launcher.legacy_chat_db() is not None:
     print(launcher.legacy_chat_db_notice(launcher.legacy_chat_db()), file=sys.stderr)
 CHAT_DB_PATH = CHAINLIT_DIR / "chat.db"
@@ -200,16 +212,13 @@ if not any(m.cls is TrustedHostMiddleware for m in chainlit_app.user_middleware)
 CHAINLIT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Login tokens need a stable secret, or every server restart logs everyone
-# out. Generated once and persisted to a file (gitignored).
-_secret_file = CHAINLIT_DIR / "auth-secret"
+# out. Generated once and persisted to a file (gitignored), never through a
+# link or a second name at it (`launcher.auth_secret`).
 if not os.environ.get("CHAINLIT_AUTH_SECRET"):   # unset OR empty (a copied .env.example)
-    if not _secret_file.exists():
-        # 0600 from the first byte: no world-readable window before a chmod
-        _fd = os.open(_secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
-        with os.fdopen(_fd, "w") as _f:
-            _f.write(secrets.token_hex(32))
-    _secret_file.chmod(stat.S_IRUSR | stat.S_IWUSR)  # the secret signs login tokens
-    os.environ["CHAINLIT_AUTH_SECRET"] = _secret_file.read_text().strip()
+    try:
+        os.environ["CHAINLIT_AUTH_SECRET"] = launcher.auth_secret(CHAINLIT_DIR)
+    except RuntimeError as _refusal:
+        raise SystemExit(str(_refusal)) from None
 
 # Refuse to serve with the placeholder password: a "local" demo has a habit of
 # ending up port-forwarded. AYL_ALLOW_DEFAULT_LOGIN=1 acknowledges the risk.
@@ -876,6 +885,17 @@ def starter_questions(books: list) -> list[tuple[str, str]]:
     return rows
 
 
+def starter_catalogue() -> list:
+    """The books the starters are made from, read only from an index the
+    work-tree rule lets this process open (ADR-032). The starters endpoint is
+    answered before `on_chat_start`'s preflight, so it makes the check every
+    command makes first (`config.confirm_db_path`): a refused index is never
+    connected to, and the refusal reaches the handler as an error, which
+    leaves the screen without catalogue starters."""
+    config.confirm_db_path()
+    return nodes.list_books()
+
+
 @cl.set_starters
 async def chat_starters(user=None, language=None) -> list:
     """The four questions on the empty chat screen.
@@ -896,7 +916,7 @@ async def chat_starters(user=None, language=None) -> list:
     set_lang(starter_language(language))
     try:
         try:
-            books = await asyncio.to_thread(nodes.list_books)
+            books = await asyncio.to_thread(starter_catalogue)
         except Exception as error:
             log.warning("no starters: the catalogue could not be read (%s: %s)",
                         type(error).__name__, error)

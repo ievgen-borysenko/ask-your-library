@@ -20,6 +20,7 @@ from lancedb.expr import col, lit
 # agent, the eval harness and the interfaces since before that module existed.
 from .bookkey import TITLE_SEPARATOR, author_of, names_book, title_of  # noqa: F401
 from .config import DB_PATH, EMBED_BACKEND, TABLES
+from .home import screened, shown_path
 from .embeddings import get_embedder
 from .index_meta import check_index, warn_version_mismatch
 
@@ -309,15 +310,19 @@ def list_books() -> list[BookEntry]:
         if not has_table(db, TABLES[corpus]):
             if corpus == "transcripts":
                 raise RuntimeError(f"the catalogue cannot list a library without the full-text "
-                                   f"table {TABLES[corpus]!r} (index {DB_PATH})")
+                                   f"table {TABLES[corpus]!r} (index {shown_path(DB_PATH)})")
             continue
         try:
             table = db.open_table(TABLES[corpus])
             rows = table.search().select(_catalog_columns(table)).limit(
                 max(table.count_rows(), 1)).to_list()
         except Exception as error:
+            # LanceDB's error names the table's files, under the index.
+            detail = screened(str(error), "its text not shown: it holds the value of a "
+                              "protected setting", str(error), kind="index")
             raise RuntimeError(f"the catalogue could not read the table {TABLES[corpus]!r} "
-                               f"(index {DB_PATH}): {type(error).__name__}: {error}") from error
+                               f"(index {shown_path(DB_PATH)}): {type(error).__name__}: "
+                               f"{detail}") from error
         for row in rows:
             key = row.get("book")
             if not key or row.get("source") == CANARY_SOURCE:

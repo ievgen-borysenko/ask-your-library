@@ -27,7 +27,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import cli, config, hints
+from . import cli, config, hints, home
 from .catalog import render_catalog, run_catalog
 from .config import DB_CHOICE, DB_PATH, EMBED_BACKEND, tables_for
 from .i18n import t
@@ -116,7 +116,7 @@ def report_environment(index_only: bool = False, db_path: Path | None = None,
     shown = list(problems)
     if doctor and db_path is None and "no_db" in kinds and config.db_path_persists():
         shown = [p for p, kind in zip(problems, kinds) if kind != "no_db"]
-        cli.say(t("doctor_empty_index", path=config.DB_CHOICE.path,
+        cli.say(t("doctor_empty_index", path=home.shown_path(config.DB_CHOICE.path),
                   add=hints.command("ayl add")))
     if shown:
         cli.say(t("pf_header"), error=True)
@@ -161,7 +161,7 @@ VERB_FLAGS = {"--doctor": "ayl doctor", "--backup": "ayl backup",
 # `--force` means to `--restore` AND to `--rebuild` — half a paragraph about
 # something else under `ayl restore`.
 DB_HELP = (f"the LanceDB directory to work on (default: LIBRARY_DB_PATH, else "
-           f"$AYL_HOME/index; now {DB_PATH})")
+           f"$AYL_HOME/index; now {home.shown_path(DB_PATH)})")
 BACKEND_HELP = ("the embedding backend, which selects the table suffix "
                 f"(default: EMBED_BACKEND, now {EMBED_BACKEND})")
 HATCH = ("Anything after a bare `--` is passed to the ingest command verbatim, "
@@ -311,12 +311,13 @@ def run_doctor(rest: list[str]) -> int:
     # Which index, and which rule chose it (ADR-026): one named by
     # LIBRARY_DB_PATH, one read at the old default in the working directory and
     # the default under AYL_HOME are three different situations, and this is
-    # the command that says which. A default refused inside a git work tree is
-    # the preflight's problem, reported below.
+    # the command that says which. An index refused inside a git work tree —
+    # whichever rule chose it, or --db (ADR-032) — is the preflight's problem,
+    # reported below.
     if db is None:
-        cli.say(f"index: {DB_CHOICE.path} — {DB_CHOICE.reason}")
+        cli.say(f"index: {home.shown_path(DB_CHOICE.path)} — {DB_CHOICE.reason}")
     else:
-        cli.say(f"index: {db} — named with --db")
+        cli.say(f"index: {home.shown_path(db)} — named with --db")
     problems = report_environment(db_path=db, backend=args.backend, doctor=True)
     kinds = getattr(problems, "kinds", ())
     if "index_in_checkout" in kinds or (db is None and "no_db" in kinds
@@ -376,9 +377,14 @@ def run_ui(rest: list[str]) -> int:
                     "(AYL_CHAINLIT_DIR's parent, else $AYL_HOME/ui) on every start.",
         epilog="Every other argument goes to `chainlit run` verbatim (`-w` to reload "
                f"on edit). Needs the `ui` extra: {hints.ui_extra(cli.package_version())}.")
-    parser.add_argument("--host", default=launcher.default_host(),
+    host = launcher.default_host()
+    # CHAINLIT_HOST as the reader set it, not yet checked: through the same
+    # rule as every path this help names.
+    shown_host = home.screened(host, "(not shown: it holds the value of a protected setting)",
+                               host, kind=None)
+    parser.add_argument("--host", default=host,
                         help=f"the address to bind — an IPv4 address or a DNS name (default: "
-                             f"CHAINLIT_HOST, now {launcher.default_host()}; anything but "
+                             f"CHAINLIT_HOST, now {shown_host}; anything but "
                              f"loopback serves the chat to the network). An IPv6 literal is "
                              f"refused: the server's own Host check cannot match a bracketed "
                              f"one, so it would answer 400 to every browser")
@@ -391,7 +397,14 @@ def run_ui(rest: list[str]) -> int:
     # whole call it would also answer for a FileNotFoundError raised while the
     # app root was being prepared — a packaged file gone from the wheel — by
     # naming an extra that IS installed.
-    root = launcher.prepare(args.host, args.port)
+    try:
+        root = launcher.prepare(args.host, args.port)
+    except home.WorkTreeRefusal as error:
+        # The chat database or the scratchpads inside a git work tree
+        # (ADR-032): one line and status 1, before the server is started or
+        # anything of it written.
+        cli.say(str(error), error=True)
+        return 1
     try:
         return launcher.start(root, args.host, args.port, extra)
     except FileNotFoundError:

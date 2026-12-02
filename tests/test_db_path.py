@@ -4,12 +4,15 @@ The default moved from `data/lancedb` — relative, i.e. wherever the command wa
 typed — to `$AYL_HOME/index`. Three clauses, in order, in
 `config.resolve_db_path`:
 
-1. `LIBRARY_DB_PATH` set -> obeyed, always: no AYL_HOME, no git check, no notice.
+1. `LIBRARY_DB_PATH` set -> that path: no AYL_HOME, no notice.
 2. unset, and `<cwd>/data/lancedb` holds `transcripts_<backend>` -> read there,
    with one stderr notice per process, never at `--help` / `--version`.
 3. otherwise -> `$AYL_HOME/index`, created by the first write.
 
-Nothing is copied, moved or deleted by the code, in any clause.
+Whichever clause chose it, the index is refused inside a git work tree unless
+AYL_ALLOW_WORK_TREE=1 (ADR-032; every sink's test is in
+tests/test_work_tree_boundary.py). Nothing is copied, moved or deleted by the
+code, in any clause.
 """
 import pytest
 
@@ -34,7 +37,7 @@ def use_choice(monkeypatch, choice):
     it yet."""
     monkeypatch.setattr(config, "DB_CHOICE", choice)
     monkeypatch.setattr(config, "DB_PATH", choice.path)
-    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(config, "_db_notice_said", False)
 
 
 # --- the rule, clause by clause ----------------------------------------------
@@ -45,7 +48,11 @@ def test_clause_1_an_explicit_path_is_obeyed_even_over_an_old_index(tmp_path):
                                     backend="ollama", home=tmp_path / "home")
     assert choice.clause == 1
     assert choice.path == config.Path("somewhere/else")      # as written, not resolved
-    assert "LIBRARY_DB_PATH is set" in choice.reason
+    # Which setting chose the path, and no promise that it can be opened: a
+    # path inside a git work tree is refused at its first use (found by the
+    # merge gate: `ayl doctor` refused the path this reason called "always
+    # obeyed").
+    assert choice.reason == "LIBRARY_DB_PATH is set, and this is the path it names"
 
 
 def test_a_blank_variable_is_unset_and_not_the_working_directory(tmp_path):
@@ -190,7 +197,7 @@ def test_the_preflight_is_where_a_command_first_uses_the_index(tmp_path, monkeyp
     preflight.check_environment(index_only=True)
     assert len(printed) == 1
     # and a path named with --db is the reader's: nothing is said about it
-    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(config, "_db_notice_said", False)
     preflight.check_environment(index_only=True, db_path=tmp_path / "named")
     assert len(printed) == 1
 
@@ -278,14 +285,21 @@ def test_ayl_add_refuses_it_in_one_line(tmp_path, monkeypatch, capsys):
     assert not (repo / "ayl").exists()
 
 
-def test_an_explicit_path_inside_a_checkout_is_not_refused(tmp_path, monkeypatch):
-    """Clause 1 is the escape: a developer who wants a throwaway index inside
-    a checkout names it, and is obeyed."""
+def test_an_explicit_path_inside_a_checkout_is_refused_and_the_override_is_the_way_in(
+        tmp_path, monkeypatch):
+    """Clause 1 was the escape until ADR-032: since the index holds the
+    reader's own books by default, the refusal follows the content, not the
+    setting. A developer who wants a throwaway index inside a checkout says
+    so with AYL_ALLOW_WORK_TREE=1."""
     repo = fake_checkout(tmp_path)
     monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
     use_choice(monkeypatch,
                config.resolve_db_path(str(repo / "idx"),
                                       cwd=tmp_path, backend="ollama"))
+    with pytest.raises(RuntimeError, match="inside the git work tree") as refused:
+        config.confirm_db_path()
+    assert "AYL_ALLOW_WORK_TREE=1" in str(refused.value)
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
     assert config.confirm_db_path() == config.DB_PATH
 
 
