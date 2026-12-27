@@ -169,7 +169,8 @@ def legacy_chat_db_notice(old: Path) -> str:
             f"becomes an error. Nothing is moved for you: with the web chat stopped, move "
             f"chat.db (and a chat.db-wal / chat.db-shm beside it) into "
             f"{shlex.quote(str(new))}, or set AYL_CHAINLIT_DIR={shlex.quote(str(old.parent))} "
-            f"to keep it where it is.")
+            f"to keep it where it is, with AYL_ALLOW_WORK_TREE=1 too if that is inside a git "
+            f"repository.")
 
 
 def chainlit_dir() -> Path:

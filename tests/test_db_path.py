@@ -99,7 +99,7 @@ def test_the_notice_names_the_new_default_the_path_and_the_move(tmp_path):
     new = (tmp_path / "home").resolve() / "index"
     assert str(old) in notice
     assert f"{new} ($AYL_HOME/index)" in notice
-    assert f"`{command('ayl backup <dir>')}`" in notice
+    assert f"`AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`" in notice
     assert f"`{command('ayl restore <dir>/<timestamp>')} --db {new} --chat-db " in notice
     assert f"until {config.LEGACY_DB_SUNSET}, when it becomes an error" in notice
     assert "Nothing is moved for you" in notice

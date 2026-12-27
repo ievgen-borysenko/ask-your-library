@@ -336,6 +336,22 @@ def test_a_tilde_in_library_db_path_is_judged_in_both_places_it_names(inside, re
         os.chdir(previous)
 
 
+def test_the_move_the_old_default_notices_print_is_accepted_in_a_checkout(reader, tmp_path):
+    """The readers those notices are for have the index in a clone: the backup as
+    printed goes through, and so does keeping either place as printed."""
+    tree, at = checkout(tmp_path)
+    old = at / "data" / "lancedb"
+    shutil.copytree(reader.lib.db, old)
+    reader.index(old, 2)
+    notice = config.legacy_db_notice(config.DB_CHOICE)
+    printed = notice.split("To move it: `", 1)[1].split("`", 1)[0].split()
+    assert ayl.main(["backup", str(reader.out)]) == 1
+    reader.env(*printed[0].split("="))
+    assert printed[-2:] == ["backup", "<dir>"] and ayl.main(["backup", str(reader.out)]) == 0
+    for text in (notice, launcher.legacy_chat_db_notice(tree / ".chainlit" / "chat.db")):
+        assert f"where it is, with {OVERRIDE}=1 too if that is inside a git repository" in text
+
+
 @pytest.mark.parametrize("clause", [1, 2])
 @pytest.mark.parametrize("dry", [["--dry-run"], []], ids=["dry run", "real run"])
 def test_ayl_init_refuses_the_index_and_never_opens_it(clause, dry, reader, machine,  # noqa: F811

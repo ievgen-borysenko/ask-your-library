@@ -240,11 +240,12 @@ one, is decided by three rules in this order, and `ayl doctor` prints which one 
    ```
    note: reading the index at /…/ask-your-library/data/lancedb, the old default. The default is
    now /Users/…/AskYourLibrary/index ($AYL_HOME/index); the old place is read until 0.6.0, when
-   it becomes an error. Nothing is moved for you. To move it: `ayl backup <dir>`, then `ayl
-   restore <dir>/<timestamp> --db /Users/…/AskYourLibrary/index --chat-db
+   it becomes an error. Nothing is moved for you. To move it: `AYL_ALLOW_WORK_TREE=1 ayl backup
+   <dir>`, then `ayl restore <dir>/<timestamp> --db /Users/…/AskYourLibrary/index --chat-db
    /Users/…/AskYourLibrary/ui/.chainlit/chat.db`, then move data/lancedb out of this directory,
    and the checkout's .chainlit/chat.db (with its -wal/-shm) if there is one; or set
-   LIBRARY_DB_PATH=/…/ask-your-library/data/lancedb to keep the index where it is.
+   LIBRARY_DB_PATH=/…/ask-your-library/data/lancedb to keep the index where it is, with
+   AYL_ALLOW_WORK_TREE=1 too if that is inside a git repository.
    ```
 
    (one line on the terminal, wrapped here; a path in a command is shell-quoted when it holds a

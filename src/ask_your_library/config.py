@@ -231,19 +231,23 @@ def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
 
     Every path that lands in a command or an assignment is shell-quoted: the
     reader copies these lines into a terminal, and an `AYL_HOME` with a space
-    in it would split the argument, one with a `$` or a backtick would run."""
+    in it would split the argument, one with a `$` or a backtick would run.
+
+    The old place is usually a checkout, where every command refuses the index
+    (ADR-032), so the backup and the way to keep it both name the override."""
     base = Path(AYL_HOME if home is None else home).expanduser().resolve()
     index, chat = shlex.quote(str(base / "index")), shlex.quote(str(base / "ui" / ".chainlit" /
                                                                   "chat.db"))
     return (f"note: reading the index at {choice.path}, the old default. The default is now "
             f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
             f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. To move "
-            f"it: `{command('ayl backup <dir>')}`, then "
+            f"it: `AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
             f"--chat-db {chat}`, then move "
             f"{LEGACY_DB_PATH} out of this directory, and the checkout's .chainlit/chat.db "
             f"(with its -wal/-shm) if there is one; or set "
-            f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))} to keep the index where it is.")
+            f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))} to keep the index where it is, "
+            f"with AYL_ALLOW_WORK_TREE=1 too if that is inside a git repository.")
 
 
 DB_CHOICE = resolve_db_path()

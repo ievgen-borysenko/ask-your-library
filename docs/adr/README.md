@@ -1886,7 +1886,7 @@ followed. Not seen: a bare repository whose work tree is elsewhere (dotfiles kep
 another version-control system. A folder that cannot be looked into is refused as "could not be
 checked", not taken for clean.
 
-**Not covered here.** The eval harness's results folder (#209); the ways a local card can still
+**Not covered here.** The eval harness, its results folder and the index it reads (#209); the ways a local card can still
 reach an index inside a repository (#210); values printed by other messages (#211). The demo
 corpus's downloads and prepared texts stay where `scripts/ingest_demo_corpus.py` puts them: they are
 public-domain inputs of the checkout's own manifest.
