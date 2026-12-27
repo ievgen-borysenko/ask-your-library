@@ -1,0 +1,430 @@
+"""The work-tree boundary (#200, ADR-032): every place the reader's text is kept
+is refused inside a git work tree when a command starts to use it, whatever
+chose the place, and `AYL_ALLOW_WORK_TREE=1` is the one override.
+
+One table of data locations, each used the way a reader uses it, runs through
+the same questions: refused in every shape of work tree with nothing changed
+there, let through by the override, used in silence outside. The rest are the
+cases one location has and the others do not. The web chat started without
+`ayl ui`, and its starters, are in tests/test_ui.py.
+
+Every folder name carries MARK, so a refusal that printed a path would show it.
+"""
+import errno
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import lancedb
+import pytest
+
+from ask_your_library import ayl, cli, config, home, init_cmd, preflight
+from ask_your_library.ingest import add_folder
+from ask_your_library.ingest.backup import BackupError, backup, restore
+from ask_your_library.runner import RunResult
+from ask_your_library.ui import launcher
+from conftest import run_fresh
+from test_add_folder import PARA, FakeEmbedder, write
+from test_ayl_init import STARTER, demo_library, init, machine  # noqa: F401
+from test_backup import chat_db, chat_rows
+from test_ingest_demo_ledger import demo
+from test_tech_shelf import shelf
+
+OVERRIDE = "AYL_ALLOW_WORK_TREE"
+MARK = "m4rk"
+INSIDE = "inside a git work tree"
+
+
+@pytest.fixture(scope="module")
+def library(tmp_path_factory):
+    """A book folder, its index, a chat database and a backup of both, in no
+    work tree. Copied by the tests that need one somewhere else."""
+    root = tmp_path_factory.mktemp("library")
+    write(root / "books", "The Green Ledger - A. Keeper.txt", PARA * 4)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(add_folder, "get_embedder", lambda backend: FakeEmbedder())
+        add_folder.add_books(add_folder.read_folder(root / "books"), "ollama", root / "db",
+                             root / "books")
+    return SimpleNamespace(books=root / "books", db=root / "db",
+                           copy=backup(root / "db", root / "backups", chat_db=chat_db(root)))
+
+
+@pytest.fixture
+def reader(tmp_path, monkeypatch, library):
+    """One process of a reader's: its settings, and what a location needs."""
+    monkeypatch.setattr(home, "_announced", set())
+    monkeypatch.setattr(add_folder, "get_embedder", lambda backend: FakeEmbedder())
+    monkeypatch.setattr(launcher, "REPO_ROOT", "")
+    monkeypatch.setattr(launcher, "start", lambda *args: 0)
+
+    def index(path, clause):
+        """What config would have decided at import."""
+        for module in (config, preflight, add_folder):
+            monkeypatch.setattr(module, "DB_PATH", path)
+        monkeypatch.setattr(config, "DB_CHOICE", config.DbPathChoice(path, clause, "chosen"))
+        monkeypatch.setattr(config, "_db_confirmed", False)
+    return SimpleNamespace(set=monkeypatch.setattr, env=monkeypatch.setenv,
+                           unset=monkeypatch.delenv, index=index, lib=library,
+                           out=tmp_path / "outside")
+
+
+# --- the table: each location used at `at`; what a refusal says of it is in LOCATIONS ---
+
+def index_named(r, at):
+    r.index(at / "index", 1)
+    return ayl.main(["add", str(r.lib.books)])
+
+
+def index_at_the_old_default(r, at):
+    r.index(at / "data" / "lancedb", 2)
+    return ayl.main(["add", str(r.lib.books)])
+
+
+def index_by_default(r, at):
+    r.index(at / "index", 3)
+    return ayl.main(["add", str(r.lib.books)])
+
+
+def index_by_option(r, at):
+    return ayl.main(["add", str(r.lib.books), "--db", str(at / "index")])
+
+
+def scratchpads(r, at):
+    r.env("ASK_SCRATCH_DIR", str(at / "pads"))
+    r.set(cli, "SCRATCH_DIR", home.scratch_dir())
+    r.set(cli, "check_environment", lambda: preflight.PreflightResult([]))
+    r.set(cli, "build_graph", lambda: None)
+
+    def run_question(graph, question, history, scratch_dir, **_):
+        write(scratch_dir, "run.md", "a retrieved passage")
+        return RunResult(question=question, answer="answered")
+    r.set(cli, "run_question", run_question)
+    return ayl.main(["ask", "a question"])
+
+
+def web_chat(r, at):
+    r.env("AYL_CHAINLIT_DIR", str(at / "ui" / ".chainlit"))
+    return ayl.main(["ui"])
+
+
+def web_chat_scratchpads(r, at):
+    r.env("AYL_CHAINLIT_DIR", str(r.out / ".chainlit"))
+    r.env("ASK_SCRATCH_DIR", str(at / "pads"))
+    return ayl.main(["ui"]) or write(launcher.scratch_dir(), "run.md", "a passage") and 0
+
+
+def backup_destination(r, at):
+    return ayl.main(["backup", str(at / "copies"), "--db", str(r.lib.db)])
+
+
+def restored_index(r, at):
+    return ayl.main(["restore", str(r.lib.copy), "--db", str(at / "index"),
+                     "--chat-db", str(r.out / "chat.db")])
+
+
+def restored_chat_db(r, at):
+    return ayl.main(["restore", str(r.lib.copy), "--db", str(r.out / "index"),
+                     "--chat-db", str(at / "chat.db")])
+
+
+LOCATIONS = {
+    index_named: "LIBRARY_DB_PATH puts the index",
+    index_at_the_old_default: "the old default data/lancedb puts the index",
+    index_by_default: "AYL_HOME puts the index",
+    index_by_option: "--db puts the index",
+    scratchpads: "ASK_SCRATCH_DIR puts the scratchpads",
+    web_chat: "AYL_CHAINLIT_DIR puts the chat database",
+    web_chat_scratchpads: "ASK_SCRATCH_DIR puts the scratchpads",
+    backup_destination: "the backup directory given puts the backup",
+    restored_index: "--db puts the index",
+    restored_chat_db: "--chat-db puts the chat database",
+}
+each_location = pytest.mark.parametrize("use", LOCATIONS, ids=lambda use: use.__name__)
+
+
+def checkout(where: Path, shape: str = ".git directory") -> tuple[Path, Path]:
+    """(the work tree, the folder a setting names to land in it)."""
+    tree = where / f"{MARK}-tree"
+    (tree / "sub").mkdir(parents=True)
+    if shape == "git init":
+        subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    elif shape == ".git file":
+        (tree / ".git").write_text("gitdir: /somewhere/else\n", encoding="utf-8")
+    else:
+        (tree / ".git").mkdir()
+    if shape != "a symlink into it":
+        return tree, tree / "sub"
+    link = where / f"{MARK}-link"
+    link.symlink_to(tree / "sub")
+    return tree, link
+
+
+def files(tree: Path) -> list[str]:
+    return sorted(str(p.relative_to(tree)) for p in tree.rglob("*") if ".git" not in p.parts)
+
+
+def staged(tree: Path) -> list[str]:
+    """What `git add -A` takes from the tree."""
+    subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True, capture_output=True)
+    return subprocess.run(["git", "-C", str(tree), "diff", "--cached", "--name-only"], check=True,
+                          capture_output=True, text=True).stdout.split("\n")[:-1]
+
+
+def status_of(use, reader, at) -> int:
+    try:
+        return use(reader, at)
+    except SystemExit as stopped:
+        return stopped.code
+
+
+def boundary_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if "git work tree" in line]
+
+
+@each_location
+@pytest.mark.parametrize("shape", [".git directory", ".git file", "a symlink into it"])
+def test_a_location_inside_a_work_tree_is_refused(use, shape, reader, tmp_path, capsys):
+    tree, at = checkout(tmp_path, shape)
+    before = files(tree)
+    assert status_of(use, reader, at) == 1
+    [refusal] = boundary_lines(capsys.readouterr().err)
+    assert f"{LOCATIONS[use]} {INSIDE}" in refusal and f"or set {OVERRIDE}=1" in refusal
+    assert MARK not in refusal, "a refusal prints no path"
+    assert files(tree) == before, "nothing is created there"
+
+
+@each_location
+def test_git_add_finds_the_reader_s_text_only_with_the_override(use, reader, tmp_path, capsys):
+    """Why the rule exists, asked of git itself."""
+    tree, at = checkout(tmp_path, "git init")
+    assert status_of(use, reader, at) == 1
+    assert staged(tree) == []
+    capsys.readouterr()
+    reader.env(OVERRIDE, "1")
+    assert not status_of(use, reader, at)
+    assert staged(tree) != []
+    [note] = boundary_lines(capsys.readouterr().err)
+    assert note.startswith(f"note: {LOCATIONS[use]} {INSIDE}") and f"{OVERRIDE}=1 allows it" in note
+    assert MARK not in note
+
+
+@each_location
+def test_a_location_outside_a_work_tree_is_used_in_silence(use, reader, tmp_path, capsys):
+    assert not status_of(use, reader, tmp_path / MARK)
+    assert files(tmp_path / MARK) != []
+    assert boundary_lines("".join(capsys.readouterr())) == []
+
+
+# --- the override, the probe -----------------------------------------------------
+
+@pytest.mark.parametrize("value", ["", " ", " 1", "1 ", "1\n", "0", "01", "true", "yes"])
+def test_an_override_other_than_the_raw_1_is_none(value, reader, tmp_path):
+    reader.env(OVERRIDE, value)
+    with pytest.raises(home.WorkTreeRefusal):
+        home.refuse_in_work_tree(checkout(tmp_path)[1], "index")
+
+
+def test_the_override_is_said_once_per_kind_and_never_at_help(reader, tmp_path, capsys):
+    tree, at = checkout(tmp_path)
+    reader.env(OVERRIDE, "1")
+    for kind in ("index", "index", "scratch", "index", "scratch"):
+        assert home.refuse_in_work_tree(at, kind) == at
+    assert len(boundary_lines(capsys.readouterr().err)) == 2
+    child = run_fresh("from ask_your_library import ayl\nfor verb in ('ask', 'add', 'backup'):\n"
+                      "    try: ayl.main([verb, '--help'])\n    except SystemExit: pass\n",
+                      AYL_HOME=str(at), AYL_ALLOW_WORK_TREE="1")
+    assert "usage: ayl backup" in child.stdout and boundary_lines(child.stderr) == []
+
+
+@pytest.mark.parametrize("error, verdict", [
+    (errno.ENOENT, None), (errno.ENOTDIR, None), (errno.EACCES, "refused"),
+    (errno.EPERM, "refused"), (errno.ELOOP, "refused"), (errno.EIO, "refused")])
+def test_only_nothing_there_counts_as_no_work_tree(error, verdict, reader, tmp_path):
+    """From Python 3.14 `Path.exists` answers False to every OSError, which is
+    put in place here: the probe must not take "could not look" for "nothing"."""
+    real = os.stat
+
+    def stat(path, *args, **kwargs):
+        if Path(os.fspath(path)).name == ".git":
+            raise OSError(error, os.strerror(error), path)
+        return real(path, *args, **kwargs)
+    reader.set(os, "stat", stat)
+    reader.set(Path, "exists", lambda self, **_: os.path.exists(self))
+    place = tmp_path / MARK
+    if verdict is None:
+        assert home.refuse_in_work_tree(place, "index") == place
+        return
+    with pytest.raises(home.WorkTreeRefusal, match="could not be checked") as refused:
+        home.refuse_in_work_tree(place, "index")
+    assert MARK not in str(refused.value)
+
+
+# --- outside the override: local cards, config.env ---------------------------------
+
+def test_local_cards_and_config_env_are_refused_whatever_the_override_says(reader, tmp_path):
+    tree, at = checkout(tmp_path)
+    reader.set(config, "AYL_HOME", at)
+    reader.env(OVERRIDE, "1")
+    for judged in (shelf.local_cards_dir, home.private_dir):
+        with pytest.raises(home.WorkTreeRefusal, match=f"{OVERRIDE} does not apply") as refused:
+            judged()
+        assert MARK not in str(refused.value)
+
+
+def test_write_private_refuses_a_work_tree_with_the_override_set(reader, tmp_path):
+    """Pinned: the one writer of the local cards and of `config.env` never
+    learns of the override."""
+    tree, at = checkout(tmp_path)
+    reader.env(OVERRIDE, "1")
+    with pytest.raises(RuntimeError, match="inside the git work tree"):
+        home.write_private(at / "card.md", "a card")
+    assert files(tree) == ["sub"]
+
+
+# --- the index: never opened when refused, a `~`, `ayl init`, the demo script -------
+
+@pytest.fixture
+def no_index_opened(monkeypatch):
+    monkeypatch.setattr(lancedb, "connect", lambda uri, *a, **k: pytest.fail("index opened"))
+
+
+@pytest.mark.parametrize("argv", [["books"], ["doctor"], ["doctor", "--db"], ["backup"]])
+def test_a_command_that_reads_never_opens_a_refused_index(argv, reader, tmp_path, capsys,
+                                                          no_index_opened):
+    tree, at = checkout(tmp_path)
+    shutil.copytree(reader.lib.db, at / "index")
+    reader.index(at / "index", 1)
+    reader.set(preflight, "ollama_tags",
+               lambda *a: preflight.OllamaTags("no_ollama", frozenset(), None))
+    before = files(tree)
+    extra = {"doctor": [str(at / "index")] if "--db" in argv else [],
+             "backup": [str(reader.out)]}.get(argv[0], [])
+    assert ayl.main([*argv, *extra]) != 0
+    assert len(boundary_lines(capsys.readouterr().err)) == 1
+    assert files(tree) == before
+
+
+def test_backup_judges_the_index_it_is_given(reader, tmp_path, no_index_opened):
+    """Called without the command line: the lock and an interrupted rebuild
+    are writes there."""
+    tree, at = checkout(tmp_path)
+    shutil.copytree(reader.lib.db, at / "index")
+    with pytest.raises(home.WorkTreeRefusal, match="the index path given puts the index"):
+        backup(at / "index", reader.out)
+    assert not reader.out.exists() and list(at.iterdir()) == [at / "index"]
+
+
+@pytest.mark.parametrize("inside", ["the working directory", "the home folder", "neither"])
+def test_a_tilde_in_library_db_path_is_judged_in_both_places_it_names(inside, reader, tmp_path):
+    """A `.env` keeps it: file operations take it literally, LanceDB expands it."""
+    tree, at = checkout(tmp_path)
+    reader.out.mkdir()
+    reader.env("HOME", str(at if inside == "the home folder" else reader.out))
+    cwd = at if inside == "the working directory" else reader.out
+    previous = os.getcwd()
+    os.chdir(cwd)
+    try:
+        reader.index(Path("~/index"), 1)
+        if inside == "neither":
+            assert config.confirm_db_path() == Path("~/index")
+        else:
+            with pytest.raises(home.WorkTreeRefusal):
+                config.confirm_db_path()
+    finally:
+        os.chdir(previous)
+
+
+@pytest.mark.parametrize("clause", [1, 2])
+@pytest.mark.parametrize("dry", [["--dry-run"], []], ids=["dry run", "real run"])
+def test_ayl_init_refuses_the_index_and_never_opens_it(clause, dry, reader, machine,  # noqa: F811
+                                                       capsys, no_index_opened):
+    """Step 5 says it once, in the status too, and does not open an old index
+    to see whether it is a demo library: the configured one, or the clone's own
+    found beside one that is outside."""
+    old = machine.clone / "data" / "lancedb"
+    (old / "transcripts_ollama.lance").mkdir(parents=True)
+    (machine.clone / ".git").mkdir()
+    reader.index(old if clause == 2 else machine.clone / "index", clause)
+    assert init("--no-demo", *dry) == preflight.EXIT_NOT_READY
+    assert len(boundary_lines(capsys.readouterr().err)) == 1
+
+
+def test_ayl_init_reads_an_old_index_again_with_the_override(reader, machine,  # noqa: F811
+                                                            capsys):
+    demo_library(machine.clone / "data" / "lancedb", STARTER)
+    (machine.clone / ".git").mkdir()
+    init("--no-demo", "--dry-run")
+    assert "it holds only the demo corpus" not in capsys.readouterr().out
+    reader.env(OVERRIDE, "1")
+    init("--no-demo", "--dry-run")
+    assert "it holds only the demo corpus" in capsys.readouterr().out
+
+
+def test_the_demo_library_under_ayl_home_follows_the_rule(reader, tmp_path):
+    reader.set(config, "AYL_HOME", checkout(tmp_path)[1])
+    for place in (init_cmd.demo_path, init_cmd.demo_cache):
+        with pytest.raises(home.WorkTreeRefusal, match="AYL_HOME puts the demo library"):
+            place()
+    reader.env(OVERRIDE, "1")
+    assert init_cmd.demo_path().name == "index" and init_cmd.demo_cache().name == "cache"
+
+
+def test_a_demo_stage_is_refused_only_over_an_index_it_opens(reader, tmp_path):
+    for name in ("RAW_DIR", "PREPARED_DIR", "WRITE_TOC", "VERIFY_CHECKSUMS"):
+        reader.set(demo, name, getattr(demo, name))         # `main` rebinds them
+    reader.index(checkout(tmp_path)[1] / "index", 1)
+    demo.main(["--stage", "prepare-canaries", "--cache-dir", str(reader.out)])
+    assert len(list((reader.out / "prepared").iterdir())) == 2
+    with pytest.raises(SystemExit, match=INSIDE):
+        demo.main(["--stage", "stamp-meta", "--cache-dir", str(reader.out)])
+
+
+# --- the chat database, a restore ----------------------------------------------------
+
+def test_a_chat_db_that_is_a_link_into_a_work_tree_is_refused(reader, tmp_path):
+    """The folder is outside; SQLite would follow the file."""
+    tree, at = checkout(tmp_path)
+    write(reader.out, "placeholder", "")
+    (reader.out / "chat.db").symlink_to(at / "history.db")
+    reader.env("AYL_CHAINLIT_DIR", str(reader.out))
+    with pytest.raises(home.WorkTreeRefusal, match="the chat database"):
+        launcher.refuse_work_tree()
+
+
+def test_the_old_chat_db_of_a_checkout_is_refused_by_its_name(reader, tmp_path):
+    tree, at = checkout(tmp_path)
+    write(tree / ".chainlit", "chat.db", "")
+    reader.set(launcher, "REPO_ROOT", str(tree))
+    reader.unset("AYL_CHAINLIT_DIR")
+    with pytest.raises(home.WorkTreeRefusal, match="the old default .chainlit/chat.db puts"):
+        launcher.refuse_work_tree()
+
+
+def test_a_restore_onto_a_dangling_link_stages_nothing_beside_it(reader, tmp_path):
+    """The link's target is outside (an unmounted disk); the copy would be
+    staged beside the link, in the checkout."""
+    tree, at = checkout(tmp_path)
+    (at / "index").symlink_to(tmp_path / "unmounted" / "index")
+    before = files(tree)
+    with pytest.raises(home.WorkTreeRefusal):
+        restore(reader.lib.copy, at / "index")
+    reader.env(OVERRIDE, "1")
+    with pytest.raises(BackupError, match="a link whose target does not exist") as refused:
+        restore(reader.lib.copy, at / "index")
+    assert MARK not in str(refused.value)
+    assert files(tree) == before and not (tmp_path / "unmounted").exists()
+
+
+def test_a_restore_judges_the_chat_db_only_when_it_writes_it(reader, tmp_path):
+    """Without --force an existing chat database is left alone, and must not
+    stop the index from coming back; with it, nothing moves."""
+    tree, at = checkout(tmp_path)
+    kept = shutil.copy(chat_db(tmp_path, rows=["kept"]), at / "chat.db")
+    report = restore(reader.lib.copy, reader.out / "index", chat_db=Path(kept))
+    assert any("chat database NOT restored" in line for line in report)
+    before = files(reader.out)
+    with pytest.raises(home.WorkTreeRefusal, match="--chat-db puts the chat database"):
+        restore(reader.lib.copy, reader.out / "index", chat_db=Path(kept), force=True)
+    assert chat_rows(kept) == ["kept"] and files(reader.out) == before

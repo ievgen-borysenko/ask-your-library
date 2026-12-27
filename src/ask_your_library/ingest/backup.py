@@ -31,6 +31,9 @@ index that was.
 
 What is NOT backed up: the scratchpads (`$AYL_HOME/scratch`, the passages as a
 model saw them, a per-run log by design) and `.env` (secrets; a backup is a second copy of them).
+
+A backup is the text of the reader's books again, so where it goes is refused
+inside a git work tree, and so is what a restore writes (ADR-032).
 """
 import contextlib
 import hashlib
@@ -45,6 +48,7 @@ from pathlib import Path
 import lancedb
 
 from ..chat_db import SCHEMA_VERSION as CHAT_SCHEMA_VERSION
+from ..home import refuse_in_work_tree
 from ..index_meta import (CARD_CHUNKER_VERSION, CHUNKER_VERSION, META_TABLE,
                           SCHEMA_VERSION)
 from ..paths import redact_paths
@@ -238,6 +242,10 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     db_path = Path(db_path)
     if not db_path.exists():
         raise BackupError(f"no index at {db_path} — nothing to back up")
+    # Judged here and not only by the command line: the lock is taken beside the
+    # index and an interrupted rebuild is finished in it, both writes. The chat
+    # database is only read, and is not judged.
+    refuse_in_work_tree(db_path, "index", "the index path given")
     dest = Path(dest)
     # A destination inside the index is a copy of a directory into itself:
     # `copytree` would race its own output, and at best the backup would
@@ -248,6 +256,7 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
         raise BackupError(
             f"refusing to back up {db_path} into {dest}: that is inside the index itself, so the "
             f"copy would contain the copy. Name a directory outside it.")
+    refuse_in_work_tree(dest, "backup", "the backup directory given")
     stamp = now or time.strftime("%Y%m%d-%H%M%S")
     target = dest / stamp
     if target.exists():
@@ -421,6 +430,23 @@ def restore(backup_dir: Path, db_path: Path, chat_db: Path | None = None,
     # aside, the lock, the copy — happens there; an absent path is taken as
     # given, because there is nothing to follow.
     target_dir = db_path.resolve() if existing else db_path
+    # Everything this writes, judged before anything moves: the index, and the
+    # folder it is staged in, which for a link whose target is gone is the
+    # link's own; the chat database only when it will be written, in the folder
+    # that holds its name, since a link there is replaced and not followed.
+    refuse_in_work_tree(db_path, "index", "the index path given")
+    refuse_in_work_tree(target_dir.parent, "index", "the index path given")
+    if not existing and db_path.is_symlink():
+        raise BackupError(
+            "refusing to restore: the index path given is a link whose target does not exist "
+            "(an unmounted disk, or a folder moved away). Make that folder reachable, or name "
+            "a real folder with --db. Nothing was touched.")
+    if (backup_dir / CHAT_DB_NAME).is_file():
+        from ..ui.launcher import chat_chosen_by       # as in default_chat_db
+        target_chat = Path(chat_db) if chat_db is not None else default_chat_db()
+        if force or not target_chat.exists():
+            refuse_in_work_tree(target_chat.parent, "chat",
+                                "--chat-db" if chat_db is not None else chat_chosen_by())
     if existing and not force:
         raise BackupError(
             f"refusing to restore over {db_path}: an index is already there "

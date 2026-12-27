@@ -449,6 +449,16 @@ def legacy_indexes() -> list[tuple[Path, str]]:
     return found
 
 
+def index_refusal(index: Path, chosen_by: str) -> str | None:
+    """The refusal every command gives an index inside a git work tree
+    (ADR-032), or None. A refused index is not opened here either."""
+    try:
+        home.refuse_in_work_tree(index, "index", chosen_by)
+    except home.WorkTreeRefusal as error:
+        return str(error)
+    return None
+
+
 def ask(question: str) -> bool:
     """The one question `ayl init` asks; an empty answer is the default."""
     try:
@@ -734,19 +744,18 @@ def _run(args) -> int:
     step(5, "Libraries")
     reader_index = config.DB_PATH
     note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
-    if config.DB_CHOICE.clause == 3:
-        try:
-            home.refuse_in_work_tree(reader_index, "index")
-        except RuntimeError as error:
-            # An error state, not a remark: every command that opens this index
-            # refuses it, so the run is not set up — and says so in its status,
-            # the dry run's included, even when a demo library is built.
-            problem(str(error))
-            refused.append("your index's folder is refused")
+    index_refused = index_refusal(reader_index, config.CHOSEN_BY[config.DB_CHOICE.clause])
+    if index_refused:
+        # An error state, not a remark: every command that opens this index
+        # refuses it, so the run is not set up — and says so in its status,
+        # the dry run's included, even when a demo library is built.
+        problem(index_refused)
+        refused.append("your index's folder is refused")
     legacy = legacy_indexes()
     for path, notice in legacy:
         note(notice)
-        if path.name == "lancedb" and demo_state(path, embed, {})[0] == "complete":
+        if (path.name == "lancedb" and not index_refusal(path, config.CHOSEN_BY[2])
+                and demo_state(path, embed, {})[0] == "complete"):
             # Every book in it came from the manifest: it IS a demo library,
             # and restoring it there keeps the reader's own index empty.
             note(f"it holds only the demo corpus, so `--db "
@@ -834,8 +843,10 @@ def _run(args) -> int:
     # The closing check's index and ledger halves read files only, so they
     # are judged here for the dry run and the real run alike — over the demo
     # library when that is what the closing `ayl doctor` reads, else over the
-    # reader's index; not over a demo library this run has yet to build.
-    reads = demo_index if demo_index is not None else (None if will_build else reader_index)
+    # reader's index; not over a demo library this run has yet to build, nor
+    # over an index step 5 refused.
+    reads = demo_index if demo_index is not None else (
+        None if will_build or index_refused else reader_index)
     known, known_lines = (knowable_closing(reads, reads == reader_index, embed)
                           if reads is not None else (0, []))
     say("")

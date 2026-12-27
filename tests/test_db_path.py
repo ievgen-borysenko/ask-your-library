@@ -4,12 +4,14 @@ The default moved from `data/lancedb` — relative, i.e. wherever the command wa
 typed — to `$AYL_HOME/index`. Three clauses, in order, in
 `config.resolve_db_path`:
 
-1. `LIBRARY_DB_PATH` set -> obeyed, always: no AYL_HOME, no git check, no notice.
+1. `LIBRARY_DB_PATH` set -> that path: no AYL_HOME, no notice.
 2. unset, and `<cwd>/data/lancedb` holds `transcripts_<backend>` -> read there,
    with one stderr notice per process, never at `--help` / `--version`.
 3. otherwise -> `$AYL_HOME/index`, created by the first write.
 
-Nothing is copied, moved or deleted by the code, in any clause.
+Nothing is copied, moved or deleted by the code, in any clause. Whichever
+clause chose it, an index inside a git work tree is refused
+(tests/test_work_tree_boundary.py, ADR-032).
 """
 import pytest
 
@@ -249,9 +251,9 @@ def test_a_default_index_inside_a_checkout_is_refused_naming_the_variable(tmp_pa
     use_choice(monkeypatch,
                config.resolve_db_path("", cwd=tmp_path, backend="ollama",
                                       home=repo / "ayl"))
-    with pytest.raises(RuntimeError, match="inside the git work tree") as refused:
+    with pytest.raises(RuntimeError, match="inside a git work tree") as refused:
         config.confirm_db_path()
-    assert "Set LIBRARY_DB_PATH to put the index somewhere else" in str(refused.value)
+    assert "set LIBRARY_DB_PATH (or --db) to an absolute path" in str(refused.value)
     assert not (repo / "ayl").exists()
 
 
@@ -274,18 +276,22 @@ def test_ayl_add_refuses_it_in_one_line(tmp_path, monkeypatch, capsys):
     books = tmp_path / "books"
     books.mkdir()
     assert add_folder.main([str(books)]) == 1
-    assert "Set LIBRARY_DB_PATH" in capsys.readouterr().err
+    assert "set LIBRARY_DB_PATH" in capsys.readouterr().err
     assert not (repo / "ayl").exists()
 
 
-def test_an_explicit_path_inside_a_checkout_is_not_refused(tmp_path, monkeypatch):
-    """Clause 1 is the escape: a developer who wants a throwaway index inside
-    a checkout names it, and is obeyed."""
+def test_an_explicit_path_inside_a_checkout_is_refused_without_the_override(tmp_path,
+                                                                            monkeypatch):
+    """Clause 1 was the escape before ADR-032; a developer who wants a throwaway
+    index inside a checkout now says so with AYL_ALLOW_WORK_TREE=1."""
     repo = fake_checkout(tmp_path)
     monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
     use_choice(monkeypatch,
                config.resolve_db_path(str(repo / "idx"),
                                       cwd=tmp_path, backend="ollama"))
+    with pytest.raises(RuntimeError, match="LIBRARY_DB_PATH puts the index inside"):
+        config.confirm_db_path()
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
     assert config.confirm_db_path() == config.DB_PATH
 
 
@@ -351,7 +357,7 @@ def test_doctor_says_the_refusal_once_and_skips_the_index_half(tmp_path, monkeyp
                         lambda argv=None, prog=None: ledger.append(argv) or real_main(argv, prog))
     assert ayl.main(["doctor"]) == preflight.EXIT_NOT_READY
     captured = capsys.readouterr()
-    assert (captured.out + captured.err).count("Set LIBRARY_DB_PATH") == 1
+    assert (captured.out + captured.err).count("set LIBRARY_DB_PATH") == 1
     assert ledger == []
     assert not (repo / "ayl").exists()
 
@@ -406,8 +412,8 @@ def test_an_index_decided_inside_a_checkout_stays_refused_after_the_alias_moves(
     (repo / "inside").mkdir()
     decided, verdict = retarget(tmp_path, repo / "inside", clean)
     assert decided == (repo / "inside").resolve() / "index"
-    assert verdict.startswith("refused: ") and "inside the git work tree" in verdict
-    assert "Set LIBRARY_DB_PATH" in verdict
+    assert verdict.startswith("refused: ") and "inside a git work tree" in verdict
+    assert "set LIBRARY_DB_PATH" in verdict
     assert not decided.exists()
 
 

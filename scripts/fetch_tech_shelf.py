@@ -21,7 +21,8 @@ derivative and ND forbids distributing one. The licence does let a reader make
 one for themself (section 2(a)(1)(B)), so they also get a model-written card
 (`local_card: true`) that is written only under AYL_HOME, outside any checkout:
 `card_dir` sends every model-written card of a NoDerivatives work there, and
-`ask_your_library.home.private_dir` refuses a folder inside a git work tree.
+`ask_your_library.home.private_dir` refuses a folder inside a git work tree,
+whatever AYL_ALLOW_WORK_TREE says.
 
 Stages (all cached in corpus-tech/raw/, safe to re-run):
   uv run scripts/fetch_tech_shelf.py --stage fetch      # download, nothing else

@@ -1,4 +1,5 @@
-"""The reader's own folder, `AYL_HOME`, and the one rule that guards it.
+"""The reader's own folder, `AYL_HOME`, and the one rule that guards every
+place this machine keeps the reader's text.
 
 `AYL_HOME` (default `~/AskYourLibrary`) is where everything this machine builds
 for the reader has its default (ADR-026): the index (`$AYL_HOME/index`, decided
@@ -14,18 +15,20 @@ later the private shelf's. Those never go in a folder inside a repository: a
 line in `.gitignore` is a convention a `git add -f` walks through, and a folder
 that is not in the tree cannot be committed by anyone.
 
-So the rule is a check, not a default: `private_dir` refuses a folder that
-resolves inside a git work tree — this repository's or any other — before
-anything is written to it, and `private_file` does the same for the file itself,
-so a symlink planted at the file's name cannot carry the write into a checkout.
-The check guards the DEFAULT only. A path a reader names explicitly for one kind
-of file (`LIBRARY_DB_PATH` for the index) is theirs and is obeyed, and the
-refusal names that variable, so a developer who keeps a throwaway index inside a
-checkout has one line to write rather than a folder to move. The scratchpads and
-the web chat's state go through `ayl_home` and are not refused: they are working
-files of a run, and refusing to answer a question — or to start the web chat —
-because the reader's home folder is under version control would be the rule
-applied where the reader did not ask it to be.
+So the rule is a check, and it follows the content, not the setting (ADR-032):
+`refuse_in_work_tree` refuses a place that resolves inside a git work tree, this
+repository's or any other, whatever chose it: a default under `AYL_HOME`, a
+variable, or an option. Each data location is judged once, when a command
+starts to use it: the index, the scratchpads, the chat database, a backup and
+what a restore writes. `AYL_ALLOW_WORK_TREE=1` lets a place through for a reader
+who wants a work tree on purpose. It does not reach the local cards (a licensor's
+terms, not the reader's to waive) or `config.env` (it can hold a key); those two
+go through `private_dir`, and through `private_file` and `write_private` for the
+file itself, so a symlink at its name cannot carry the write into a checkout.
+
+The rule guards against an accident: a setting that lands in a checkout, then
+`git add`. The same user swapping files between the check and the write is out
+of its scope.
 
 What is detected is a `.git` directory or file in the path or above it. A
 bare-repository setup whose work tree is elsewhere — dotfiles kept with
@@ -35,9 +38,33 @@ does not track.
 """
 import os
 import secrets
+import sys
 from pathlib import Path
 
 from ask_your_library import config
+
+ALLOW_WORK_TREE = "AYL_ALLOW_WORK_TREE"
+
+# Each kind of data, by the name its caller passes: what a refusal calls it, and
+# the smallest change that moves it. Constants only: a refusal names settings
+# and never prints a value.
+_MOVE_HOME = "set AYL_HOME to a folder outside any repository"
+KINDS = {
+    "index": ("the index", "set LIBRARY_DB_PATH (or --db) to an absolute path outside any "
+                           "repository (docs/upgrading.md says how to move an index)"),
+    "scratch": ("the scratchpads", "set ASK_SCRATCH_DIR to a folder outside any repository"),
+    "chat": ("the chat database", "set AYL_CHAINLIT_DIR to a folder (or --chat-db to a file) "
+                                  "outside any repository"),
+    "backup": ("the backup", "name a backup directory outside any repository"),
+    "demo": ("the demo library", _MOVE_HOME),
+    "cards": ("the local cards", _MOVE_HOME),
+    "config.env": ("config.env", _MOVE_HOME),
+}
+NO_OVERRIDE = ("cards", "config.env")
+
+
+class WorkTreeRefusal(RuntimeError):
+    """A place refused because it is, or may be, inside a git work tree."""
 
 
 def git_work_tree_of(path: Path) -> Path | None:
@@ -46,12 +73,25 @@ def git_work_tree_of(path: Path) -> Path | None:
     Resolved first, so a symlink that points into a checkout counts as inside
     it, and walked up from the nearest ancestor that exists, because the folder
     being checked is usually about to be created. A `.git` directory and a
-    `.git` file (a linked worktree, a submodule) both mark a work tree."""
+    `.git` file (a linked worktree, a submodule) both mark a work tree.
+
+    `os.stat` and not `Path.exists`, which from Python 3.14 answers False to
+    every OSError: only "nothing there" (ENOENT, ENOTDIR) goes on up, and any
+    other error, such as a folder that cannot be searched, is raised."""
     here = Path(path).expanduser().resolve()
     for folder in (here, *here.parents):
-        if (folder / ".git").exists():
-            return folder
+        try:
+            os.stat(folder / ".git")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return folder
     return None
+
+
+def work_tree_allowed() -> bool:
+    """Whether `AYL_ALLOW_WORK_TREE` is exactly `1`, nothing stripped. Read per
+    call, after `config` has applied the `.env` files to the environment."""
+    return os.environ.get(ALLOW_WORK_TREE) == "1"
 
 
 def ayl_home() -> Path:
@@ -59,47 +99,46 @@ def ayl_home() -> Path:
     return Path(config.AYL_HOME).expanduser().resolve()
 
 
-# The variable that puts one kind of file somewhere else without moving
-# AYL_HOME, by the first part of its folder under AYL_HOME. A refusal names it,
-# because it is the smaller change: the reader who kept AYL_HOME inside a
-# checkout on purpose usually wants THAT file elsewhere, not everything.
-OVERRIDES = {"index": ("LIBRARY_DB_PATH", "the index")}
-
-
 def private_dir(*parts: str) -> Path:
-    """A folder under `AYL_HOME`, refused if it lies inside a git work tree.
+    """A folder under `AYL_HOME`, refused if it lies inside a git work tree:
+    `config.env`'s with no parts, else the kind its first part names.
 
     Only the path is returned; the caller creates it when it writes."""
-    return refuse_in_work_tree(ayl_home().joinpath(*parts), parts[0] if parts else None)
+    return refuse_in_work_tree(ayl_home().joinpath(*parts), parts[0] if parts else "config.env")
 
 
-def refuse_in_work_tree(folder: Path, kind: str | None = None) -> Path:
-    """`folder` itself, refused (RuntimeError) when it lies inside a git work
-    tree; `kind` is the key of OVERRIDES whose variable the refusal names.
+_announced: set[str] = set()        # the kinds whose override line this process has printed
 
-    Takes the CONCRETE path rather than recomputing it from `AYL_HOME`, so a
-    caller that decided its path earlier checks the very path it will open.
-    `config.confirm_db_path` is that caller: `DB_PATH` was resolved at import,
-    and an `AYL_HOME` symlink retargeted since then would otherwise have the
-    check look at one folder while the index is written into another."""
-    tree = git_work_tree_of(folder)
-    if tree is not None:
-        override = OVERRIDES.get(kind) if kind else None
-        escape = (f"Set {override[0]} to put {override[1]} somewhere else, or set AYL_HOME "
-                  if override else "Set AYL_HOME ")
-        # Which path is inside the checkout: AYL_HOME itself, or only this
-        # folder under it — a symlink planted at `$AYL_HOME/index` pointing into
-        # a checkout leaves AYL_HOME where it was, and saying otherwise would
-        # send the reader to fix the wrong thing.
-        real = folder.resolve()
-        where = (f"AYL_HOME resolves to {ayl_home()}" if real.is_relative_to(ayl_home())
-                 else f"{folder} resolves to {real}")
-        raise RuntimeError(
-            f"{where}, inside the git work tree {tree}: files "
-            f"that may never be shared are not written into a checkout, where one "
-            f"`git add` would commit them. {escape}to a folder outside any "
-            f"repository (the default is ~/AskYourLibrary).")
-    return folder
+
+def refuse_in_work_tree(path: Path, kind: str, chosen_by: str = "AYL_HOME") -> Path:
+    """`path` itself, refused (WorkTreeRefusal) when it lies inside a git work
+    tree, or when that cannot be told. `kind` is a key of KINDS; `chosen_by`
+    names the setting or option that chose the place.
+
+    Takes the CONCRETE path the caller will open rather than recomputing it
+    from the settings. A leading `~` names two places, because file operations
+    take it literally and LanceDB expands it: both are judged.
+
+    With `AYL_ALLOW_WORK_TREE=1` the place is let through, except for the kinds
+    in NO_OVERRIDE, and stderr says so once per process and kind."""
+    what, way_out = KINDS[kind]
+    given = Path(path)
+    try:
+        if not any(git_work_tree_of(reading) for reading in (given.absolute(), given)):
+            return path
+        where = "inside a git work tree (links followed), one `git add` from a commit"
+    except (OSError, RuntimeError):         # RuntimeError: a `~name` or a link loop
+        where = "in a folder that could not be checked for a git work tree"
+    placed = f"{chosen_by} puts {what} {where}"
+    if kind in NO_OVERRIDE:
+        raise WorkTreeRefusal(f"{placed}: {way_out} ({ALLOW_WORK_TREE} does not apply to {what}).")
+    if not work_tree_allowed():
+        raise WorkTreeRefusal(f"{placed}: {way_out}, or set {ALLOW_WORK_TREE}=1 to allow it.")
+    if kind not in _announced:
+        _announced.add(kind)
+        print(f"note: {placed}. {ALLOW_WORK_TREE}=1 allows it; to move it, {way_out}.",
+              file=sys.stderr)
+    return path
 
 
 def scratch_dir() -> Path:
@@ -115,6 +154,12 @@ def scratch_dir() -> Path:
     disagree. Read when called: nothing is created here."""
     named = os.environ.get("ASK_SCRATCH_DIR", "").strip()
     return Path(named).expanduser().resolve() if named else ayl_home() / "scratch"
+
+
+def refuse_scratch_dir(folder: Path) -> Path:
+    """The scratchpads' `folder`, judged before the first question is run."""
+    named = os.environ.get("ASK_SCRATCH_DIR", "").strip()
+    return refuse_in_work_tree(folder, "scratch", "ASK_SCRATCH_DIR" if named else "AYL_HOME")
 
 
 def private_file(path: Path) -> Path:

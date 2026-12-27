@@ -27,7 +27,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import cli, config, hints
+from . import cli, config, hints, home
 from .catalog import render_catalog, run_catalog
 from .config import DB_CHOICE, DB_PATH, EMBED_BACKEND, tables_for
 from .i18n import t
@@ -311,7 +311,7 @@ def run_doctor(rest: list[str]) -> int:
     # Which index, and which rule chose it (ADR-026): one named by
     # LIBRARY_DB_PATH, one read at the old default in the working directory and
     # the default under AYL_HOME are three different situations, and this is
-    # the command that says which. A default refused inside a git work tree is
+    # the command that says which. An index refused inside a git work tree is
     # the preflight's problem, reported below.
     if db is None:
         cli.say(f"index: {DB_CHOICE.path} — {DB_CHOICE.reason}")
@@ -391,7 +391,11 @@ def run_ui(rest: list[str]) -> int:
     # whole call it would also answer for a FileNotFoundError raised while the
     # app root was being prepared — a packaged file gone from the wheel — by
     # naming an extra that IS installed.
-    root = launcher.prepare(args.host, args.port)
+    try:
+        root = launcher.prepare(args.host, args.port)
+    except home.WorkTreeRefusal as error:
+        cli.say(str(error), error=True)
+        return 1
     try:
         return launcher.start(root, args.host, args.port, extra)
     except FileNotFoundError:
