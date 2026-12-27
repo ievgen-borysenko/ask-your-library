@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- **The locked PDF library is updated for an advisory.** `uv.lock` moves pypdf 6.21.4 to 7.2.0,
-  the first release without GHSA-vxwm-8m4v-3m2w (the memory a crafted font map could take), and
-  `pyproject.toml` now asks for `pypdf>=7.2.0,<8`. The seven bounds it adds are set as the others
-  are. It places spaces and line breaks better, so a PDF read again by `ayl add` can get slightly
+- **The locked PDF library is updated for its advisories.** `uv.lock` moves pypdf 6.21.4 to 7.4.2,
+  past the 20 that pypdf has published against 6.21.4 (GHSA-vxwm-8m4v-3m2w, the memory a crafted font
+  map takes, is the one the scanner reports), and `pyproject.toml` now asks for `pypdf>=7.4.2,<8`.
+  It places spaces and line breaks differently, so a PDF read again by `ayl add` can get slightly
   different text; an index already built is read as it is and needs no rebuild.
 - **The locked LangGraph SDK and LangSmith client no longer bring in `orjson`.** Every released
   `orjson` that langgraph-sdk accepts, 3.13.0 included, carries open advisories with no fixed

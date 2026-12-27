@@ -1770,14 +1770,16 @@ Measurement: tests that one page named thirty times is read as thirty pages unde
 and refused with the page tree's reason under a cap of 100, that the new field and the constructor
 bounds hold the values above; no eval report.
 
-**Amended 2026-12-27: the floor is 7.2.0, and seven more bounds are set.** pypdf 6.21.4 carries a
-High advisory (GHSA-vxwm-8m4v-3m2w, the memory a crafted CMap takes), fixed in 7.2.0. Of the
-six new configuration fields, two are on this path: the named-destination tree, walked with the
-outline, stops at 100,000 nodes (`MAX_NAMED_DESTINATION_NODES`, the library's value) and 32 levels;
-attachments, XFA forms and merged annotations are never read. The seventh bounds the
-cross-reference table rebuilt for a damaged file, at `MAX_XREF_STREAM_ENTRIES`. The limit messages
-and `_handle_encryption` are unchanged. Version 7 places word gaps and line breaks differently:
-over 914 pages of 43 PDFs, 290 pages differ from 6.21.4, all in white space alone. No eval report.
+**Amended 2026-12-27: the floor is 7.4.2, and ten more bounds are set.** pypdf's own advisory list
+names 20 against 6.21.4, six against 7.2.0 (four on this path: GHSA-q6rc-4jr6-xr5p, CMaps;
+GHSA-qhwx-25gm-r8w7, named destinations; GHSA-rvrg-hgq3-7xhv, decoded streams; GHSA-rv89-cpj4-746j,
+ASCII85) and, on this date, none against 7.4.2. Of the new bounds five act here: the named
+destinations read with the outline stop at 100,000, tree nodes included (`MAX_NAMED_DESTINATIONS`,
+the library's value), and 32 levels, ASCII85 at 16 MiB, XMP at 32 levels, and the cross-reference
+table rebuilt for a damaged file at `MAX_XREF_STREAM_ENTRIES`; the rest bound what is never read.
+Measurement (Apple M-series), 7.2.0 against 7.4.2: a 17 KB file whose font map is 16 MiB of `<]`,
+killed at 1,109 MiB, refused at 63 MiB; 800 nodes sharing 49,000 names, the 60 s deadline, read in
+0.6 s. Of 914 pages in 43 PDFs, 290 differ from 6.21.4, all in white space alone. No eval report.
 
 ## ADR-031: Staging is never dropped while the live table cannot be opened
 
