@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The locked LangGraph SDK and LangSmith client no longer bring in `orjson`.** Every released
+  `orjson` that langgraph-sdk accepts, 3.13.0 included, carries open advisories with no fixed
+  version (PYSEC-2026-4403, PYSEC-2026-4404, PYSEC-2026-4405, PYSEC-2026-4406: two heap overflows
+  in `dumps`, a key mix-up and a use-after-free in `loads`). `uv.lock` moves langgraph-sdk 0.4.8 to
+  0.4.17 and langsmith 0.14.17 to 0.16.12, the releases that replaced it with `meteorjson` 3.13.0, a
+  fork that addresses the four and that its maintainers support until 2027-05-31. Only a run with
+  LangSmith tracing on, which is off by default, serializes through it. No constraint in
+  `pyproject.toml` changes.
 - **The locked OpenTelemetry packages are updated for an advisory.** `uv.lock` moves
   opentelemetry-api 1.45.1 to 1.45.2 (GHSA-mf5v-w3w3-f6cg), with opentelemetry-sdk 1.45.2 and the
   0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in
