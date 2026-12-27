@@ -34,13 +34,13 @@ dependencies = [
     "pyyaml>=6.0",
     "python-dotenv>=1.0",
     # The PDF text layer for `ayl add` (ingest/pdf.py, ADR-030): BSD-3-Clause,
-    # pure Python, no dependencies of its own on Python 3.11+. 6.21.4 is the
+    # pure Python, no dependencies of its own on Python 3.11+. 7.2.0 is the
     # version verified to have `apply_configuration` with every field pdf.py
-    # sets (6.20.0 added three, 6.21 five more, 6.21.4 one more) and the first
-    # without the open advisories; below 7, because pdf.py sets every one of
-    # those fields by name and replaces `PdfReader._handle_encryption`, which a
-    # major version may rename. The lockfile resolves 6.21.4.
-    "pypdf>=6.21.4,<7",
+    # sets and the first without the open advisories; below 8, because pdf.py
+    # sets every one of those fields by name and replaces
+    # `PdfReader._handle_encryption`, which a major version may rename. The
+    # lockfile resolves 7.2.0.
+    "pypdf>=7.2.0,<8",
 ]
 
 [project.urls]

@@ -720,6 +720,22 @@ def test_the_form_field_walk_is_capped_as_the_outline_is():
     assert pdf.CONFIGURATION["form_fields_maximum_depth"] == pdf.MAX_OUTLINE_DEPTH
 
 
+def test_the_named_destinations_read_with_the_outline_are_capped(tmp_path, monkeypatch):
+    """The library walks them whenever it reads the outline; past the cap the
+    book is read by its pages, under the note any other cap gives."""
+    writer = pypdf.PdfWriter(clone_from=make_pdf(tmp_path / "a.pdf", five_pages(),
+                                                 outline=[Outline("One", 0), Outline("Two", 1)]))
+    writer.add_named_destination("here", 0)
+    writer.write(path := tmp_path / "b.pdf")
+    assert pdf.CONFIGURATION["named_destinations_maximum_entries"] == 100_000
+    assert titles(pdf.read_in_process(path)) == ["One", "Two"]
+    monkeypatch.setitem(pdf.CONFIGURATION, "named_destinations_maximum_entries", 0)
+    book = pdf.read_in_process(path)
+    assert titles(book)[:2] == ["Page 1", "Page 2"]
+    assert book.notes == ["its outline could not be read (LimitReachedError); its pages are "
+                          "the sections instead"]
+
+
 def test_the_form_draws_on_a_page_are_capped(tmp_path, monkeypatch):
     """Past MAX_FORM_DRAWS the library skips the rest of a page's forms."""
     monkeypatch.setitem(pdf.CONFIGURATION, "xform_maximum_invocations_per_extraction", 3)
@@ -1164,7 +1180,8 @@ def test_every_bound_of_the_library_reader_s_constructor_is_set(tmp_path, monkey
     (a keyword-only bound, or an ordinary one with a default like `password`)."""
     import inspect
     bounds = set(inspect.signature(pypdf.PdfReader).parameters) - {"self", "stream", "strict", "password"}
-    assert bounds == {"root_object_recovery_limit", "xref_stream_maximum_entries"}
+    assert bounds == {"root_object_recovery_limit", "xref_stream_maximum_entries",
+                      "xref_rebuild_maximum_entries"}
     seen = {}
     real = pdf.reader_class
 
@@ -1178,7 +1195,8 @@ def test_every_bound_of_the_library_reader_s_constructor_is_set(tmp_path, monkey
     monkeypatch.setattr(pdf, "reader_class", capturing)
     assert len(pdf.read_in_process(make_pdf(tmp_path / "b.pdf", five_pages())).sections) == 5
     assert seen == {"strict": False, "root_object_recovery_limit": pdf.MAX_ROOT_RECOVERY,
-                    "xref_stream_maximum_entries": pdf.MAX_XREF_STREAM_ENTRIES}
+                    "xref_stream_maximum_entries": pdf.MAX_XREF_STREAM_ENTRIES,
+                    "xref_rebuild_maximum_entries": pdf.MAX_XREF_STREAM_ENTRIES}
     assert pdf.MAX_XREF_STREAM_ENTRIES == 2_000_000
 
 

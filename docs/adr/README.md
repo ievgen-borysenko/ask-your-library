@@ -1770,6 +1770,15 @@ Measurement: tests that one page named thirty times is read as thirty pages unde
 and refused with the page tree's reason under a cap of 100, that the new field and the constructor
 bounds hold the values above; no eval report.
 
+**Amended 2026-12-27: the floor is 7.2.0, and seven more bounds are set.** pypdf 6.21.4 carries a
+High advisory (GHSA-vxwm-8m4v-3m2w, the memory a crafted CMap takes), fixed in 7.2.0. Of the
+six new configuration fields, two are on this path: the named-destination tree, walked with the
+outline, stops at 100,000 nodes (`MAX_NAMED_DESTINATION_NODES`, the library's value) and 32 levels;
+attachments, XFA forms and merged annotations are never read. The seventh bounds the
+cross-reference table rebuilt for a damaged file, at `MAX_XREF_STREAM_ENTRIES`. The limit messages
+and `_handle_encryption` are unchanged. Version 7 places word gaps and line breaks differently:
+over 914 pages of 43 PDFs, 290 pages differ from 6.21.4, all in white space alone. No eval report.
+
 ## ADR-031: Staging is never dropped while the live table cannot be opened
 
 Status: accepted (2026-10-05, 0.5.1); amended 2026-10-20 (#147, see below).
