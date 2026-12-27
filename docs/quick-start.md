@@ -141,9 +141,10 @@ nobody graded the answers, and no hosted run is paired with it; the qualified co
 [Known limits](known-limits.md).
 
 Your index is `~/AskYourLibrary/index` — `$AYL_HOME/index`, outside the clone — and
-`LIBRARY_DB_PATH` puts it anywhere else ([configuration](configuration.md)); an index an earlier
-version built in the clone's `data/lancedb` is read where it is until 0.6.0
-([upgrading](upgrading.md#the-index-moved-to-ayl_homeindex)). Adding books is
+`LIBRARY_DB_PATH` puts it anywhere else outside a git repository
+([configuration](configuration.md)); an index an earlier version built in the clone's
+`data/lancedb` is refused there until it is moved
+([upgrading](upgrading.md#from-05x-to-060)). Adding books is
 [Add your own books](add-your-own-books.md); `ayl doctor` reports whether the index and its book
 ledger agree.
 

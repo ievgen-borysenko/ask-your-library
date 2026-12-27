@@ -50,6 +50,12 @@ out is text, and from then on it is corpus text like any other book's: the injec
 `docs/privacy-and-threat-model.md` apply to it the same way. Every limit and
 refusal: `docs/add-your-own-books.md`.
 
+The reader's text is kept out of git repositories: the index, the scratchpads, the web chat's
+database, a backup and what a restore writes are refused inside a git work tree, whatever setting
+names the place, unless `AYL_ALLOW_WORK_TREE=1`. This guards against an accident, not against the
+same user swapping files between the check and the write (ADR-032 in `docs/adr/README.md`, with
+what is not detected).
+
 One environment knob loads and runs code by design, and it is a test seam, not a feature:
 `AYL_UI_FAKE_BACKEND` names a Python file that `src/ask_your_library/ui/app.py` executes at
 startup, which is how `tests/ui/test_ui_smoke.py` drives a real server with no model and no index

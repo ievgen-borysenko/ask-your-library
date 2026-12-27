@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **The reader's text is refused inside a git work tree wherever a setting puts it, with one
+  override (#200, [ADR-032](adr/README.md#adr-032-the-readers-text-is-refused-inside-a-git-work-tree-with-one-override),
+  amending ADR-026).** An index was refused there only at its default place; a path the reader
+  named was obeyed, and the scratchpads, the chat database and a backup were not judged. Now the
+  index (`LIBRARY_DB_PATH`, the old `data/lancedb`, `AYL_HOME`, `--db`), the scratchpads, the web
+  chat's database, the directory of a backup and what a restore writes are each judged once, when a
+  command starts to use them and before anything is written; a command that only reads a refused
+  index stops too, with exit 1.
+  `AYL_ALLOW_WORK_TREE=1` allows it, with one line on stderr per kind of data; it does not reach
+  `config.env` or the local cards of the engineer's shelf, refused as before. A refusal names the
+  setting and prints no path, and a folder that cannot be checked is refused. `ayl restore` onto a
+  link whose target does not exist is refused instead of being staged beside the link. **A 0.5.x
+  setup with one of these places inside a repository stops at its first command**:
+  [upgrading](upgrading.md#from-05x-to-060) has the move.
 - **The locked OpenTelemetry packages are updated for an advisory.** `uv.lock` moves
   opentelemetry-api 1.45.1 to 1.45.2 (GHSA-mf5v-w3w3-f6cg), with opentelemetry-sdk 1.45.2 and the
   0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in

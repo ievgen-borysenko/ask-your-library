@@ -24,6 +24,41 @@ it replaced, `ask-library` and `ayl-add`, are still installed and still run the 
 prints one deprecation line and is removed at `0.6.0`, so a script of your own has one minor
 release to change the name it types.
 
+## From 0.5.x to 0.6.0
+
+**Your books' text is refused inside a git repository.** If one of these places is inside a git
+work tree (a folder with a `.git` in it or above it, links followed), the first command that uses it
+now stops with one line and changes nothing: the index, whether `LIBRARY_DB_PATH`, `--db`, `AYL_HOME`
+or the old `data/lancedb` puts it there; `ASK_SCRATCH_DIR`; `AYL_CHAINLIT_DIR`, or a checkout's old
+`.chainlit/chat.db`; the directory given to `ayl backup`; what `ayl restore` writes. Commands that
+only read the index stop too. Before this, an index was refused there only at its default place,
+and the rest was not judged ([ADR-032](adr/README.md#adr-032-the-readers-text-is-refused-inside-a-git-work-tree-with-one-override)).
+
+A setup that keeps everything under `~/AskYourLibrary`, outside any repository, has nothing to do.
+Otherwise move what the line names:
+
+- **An index**, with the web chat stopped. Only the backup reads the old place, so only it needs
+  the override:
+
+  ```bash
+  AYL_ALLOW_WORK_TREE=1 uv run ayl backup ~/ayl-backups     # the index, and the chat database
+  uv run ayl restore ~/ayl-backups/<timestamp> --db ~/AskYourLibrary/index \
+      --chat-db ~/AskYourLibrary/ui/.chainlit/chat.db
+  uv run ayl doctor --db ~/AskYourLibrary/index             # the same books
+  ```
+
+  Then delete the `LIBRARY_DB_PATH` line from your `.env`, or point it at the new folder, and move
+  the old `data/lancedb` and `.chainlit` out of the checkout ([below](#the-index-moved-to-ayl_homeindex)
+  has those two commands). For an index `--db` names, give the backup the same `--db`.
+- **The scratchpads or the web chat's folder**: move the folder out, and set `ASK_SCRATCH_DIR` or
+  `AYL_CHAINLIT_DIR` to the new place, or delete the line to use the default.
+- **`AYL_HOME` itself**: move the whole folder out and set `AYL_HOME` to it.
+
+To keep a place inside a repository on purpose, a throwaway index for instance, set
+`AYL_ALLOW_WORK_TREE=1` (exactly `1`). Every command then says so on stderr, once for each kind of
+data, and nothing but you stops a `git add` from committing the text. `config.env` and the local
+cards of the engineer's shelf stay refused there with it, as before.
+
 ## From 0.5.1 to 0.5.2
 
 A patch: nothing to migrate and nothing to rebuild. Upgrade the install (`uv tool install --force
@@ -139,7 +174,8 @@ ships here. What a reader of 0.3.1 meets, in the order it matters:
    `data/lancedb`, is not moved: it is read where it is, with one notice per process, until
    0.6.0, when it becomes an error ([below](#the-index-moved-to-ayl_homeindex); ADR-026). A `.env`
    copied from 0.3.1's `.env.example` sets `LIBRARY_DB_PATH=data/lancedb` and keeps the index
-   there silently; delete the line after the move.
+   there silently; delete the line after the move. From 0.6.0 either one is refused inside a
+   checkout ([above](#from-05x-to-060)).
 4. **`ayl init`** checks Ollama, pulls the models, writes `$AYL_HOME/config.env`, and says where
    your books go; it never rewrites a `.env` or a `config.env` that already chooses the mode, and
    it reports an index or chat database at the old place with the commands that move it, rather
@@ -189,15 +225,14 @@ The demo corpus's downloads and prepared texts go to `$AYL_HOME/demo/cache` when
 run by hand still stages them in the checkout's `data/raw/` and `data/prepared/` unless given
 `--cache-dir`.
 
-**Nothing is moved, copied or deleted for you**, and nothing you already built stops answering.
-The index a command opens, when no `--db` names one, is decided by three rules in this order, and
-`ayl doctor` prints which one applied and why:
+**Nothing is moved, copied or deleted for you.** The index a command opens, when no `--db` names
+one, is decided by three rules in this order, and `ayl doctor` prints which one applied and why:
 
-1. **`LIBRARY_DB_PATH` is set** — that path, exactly as written, always, with nothing said about
-   it. Check your `.env`: every `.env.example` before this one had the line
-   `LIBRARY_DB_PATH=data/lancedb` in it, uncommented, so a `.env` copied from one (or written by
-   `scripts/install-mac.sh`) keeps the index in the checkout through this rule, silently. Delete
-   the line to take the new default — after the move below, if that is where your index is.
+1. **`LIBRARY_DB_PATH` is set** — that path, exactly as written. Check your `.env`: every
+   `.env.example` before 0.5.0 had the line `LIBRARY_DB_PATH=data/lancedb` in it, uncommented, so a
+   `.env` copied from one (or written by `scripts/install-mac.sh`) still names the checkout through
+   this rule. Delete the line to take the new default — after the move below, if that is where your
+   index is.
 2. **It is unset, and the working directory holds `data/lancedb` with a `transcripts_<backend>`
    table in it** — that index is read where it is, and every process that uses it says so once, on
    stderr:
@@ -221,15 +256,13 @@ The index a command opens, when no `--db` names one, is decided by three rules i
    where it is and says so once when it starts.
 3. **Otherwise** — `$AYL_HOME/index`, created by the first write.
 
-`$AYL_HOME/index` is refused when `AYL_HOME` resolves inside a git work tree — the index holds the
-full text of the books it was built from — and the refusal names `LIBRARY_DB_PATH`, which is the
-way to keep a throwaway index inside a checkout on purpose. The scratchpads and the web chat's
-state are not refused there.
+Whichever rule applied, an index inside a git work tree is refused, and so are the scratchpads and
+the web chat's database, unless `AYL_ALLOW_WORK_TREE=1` ([From 0.5.x to 0.6.0](#from-05x-to-060)).
 
 **The move**, from the checkout, with the web chat stopped:
 
 ```bash
-uv run ayl backup ~/ayl-backups                     # takes the index rule 2 found, and the chat db
+AYL_ALLOW_WORK_TREE=1 uv run ayl backup ~/ayl-backups   # the index rule 2 found, and the chat db
 uv run ayl restore ~/ayl-backups/<timestamp> --db ~/AskYourLibrary/index \
     --chat-db ~/AskYourLibrary/ui/.chainlit/chat.db
 uv run ayl doctor --db ~/AskYourLibrary/index      # the same books, the same stamps
@@ -242,7 +275,8 @@ A restore refuses an index already at `--db` — `~/AskYourLibrary/index` exists
 run since you upgraded — and `--force` moves that one aside rather than deleting it
 ([Restore](#restore)). The web chat's login secret is not in a backup: the first start after the
 move mints a new one, and you log in again. To keep everything where it is instead, set
-`LIBRARY_DB_PATH` and `AYL_CHAINLIT_DIR` to the two old directories as absolute paths.
+`LIBRARY_DB_PATH` and `AYL_CHAINLIT_DIR` to the two old directories as absolute paths, and
+`AYL_ALLOW_WORK_TREE=1` because they are inside the checkout.
 
 ## From 0.3.1: the chunker changed (#28), and every earlier index is one behind it
 
