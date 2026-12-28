@@ -36,6 +36,13 @@ PACKAGE_DATA = ("ask_your_library/ui/chainlit_config.toml",
                 "ask_your_library/ui/welcome.md")
 
 
+@pytest.fixture(autouse=True)
+def supported_python(monkeypatch):
+    """Every start here is one on a Python the web chat runs on, whichever runs
+    the suite; the refusal's own test narrows the range again."""
+    monkeypatch.setattr(launcher, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+
+
 def written_config(root: Path) -> dict:
     return tomllib.loads((root / ".chainlit" / "config.toml").read_text(encoding="utf-8"))
 
@@ -280,6 +287,26 @@ def test_the_prepared_root_is_the_one_chainlit_is_told_to_read(root, monkeypatch
                                "--host", "127.0.0.1", "--port", "8123", "-w"]
     assert seen["env"]["CHAINLIT_APP_ROOT"] == str(root)
     assert written_config(root)["project"]["allow_origins"][0] == "http://localhost:8123"
+
+
+@pytest.mark.parametrize(("checkout", "command"), [
+    ("/a/clone", "`uv run --python 3.{} --extra ui ayl ui`"),
+    ("", "`uv tool install --force --python 3.{} 'ask-your-library[ui] @ git+")])
+def test_a_python_chainlit_does_not_support_is_refused_before_the_server_starts(
+        root, monkeypatch, checkout, command):
+    """Chainlit on a newer Python starts and then answers 500 to its own page's
+    script and stylesheet: a blank page and no error the reader can see."""
+    running = sys.version_info[1]
+    monkeypatch.setattr("ask_your_library.paths.REPO_ROOT", checkout)
+    monkeypatch.setattr(launcher, "UI_PYTHON", ((3, 0), (3, running - 1)))
+    monkeypatch.setattr(launcher.subprocess, "call",
+                        lambda *a, **k: pytest.fail("the server was started"))
+    with pytest.raises(SystemExit) as refusal:
+        launcher.run()
+    message = str(refusal.value)
+    assert f"does not run on Python 3.{running}." in message
+    assert f"it needs 3.0 to 3.{running - 1}" in message
+    assert command.format(running - 1) in message
 
 
 def test_the_chainlit_beside_this_interpreter_is_the_one_that_runs(monkeypatch, tmp_path):

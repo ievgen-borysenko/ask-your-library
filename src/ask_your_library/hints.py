@@ -71,3 +71,12 @@ def ui_extra(version: str) -> str:
         return "`uv run --extra ui ayl ui`, or `uv sync --extra ui` once"
     tag = f"@v{version}" if version and version != "unknown" else ""
     return f"`uv tool install --force 'ask-your-library[ui] @ git+{REPO_URL}{tag}'`"
+
+
+def ui_on_python(series: str, version: str) -> str:
+    """How to get the web chat on Python `series` on this install, in backticks.
+    `--python` outranks an exported UV_PYTHON, and uv installs a series it
+    does not have."""
+    if from_clone():
+        return f"`uv run --python {series} --extra ui ayl ui`"
+    return ui_extra(version).replace("--force", f"--force --python {series}")

@@ -37,7 +37,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .. import config, home
+from .. import config, hints, home
 from ..paths import REPO_ROOT
 
 PACKAGE = Path(__file__).resolve().parent
@@ -71,6 +71,13 @@ DEFAULT_PORT = 8000
 # The one line of the template that is not shipped as written: the port a
 # server was started on is not knowable when the template is packaged.
 ALLOW_ORIGINS = re.compile(r"^allow_origins\s*=.*$", re.M)
+
+# The first and the last Python series the web chat runs on. Chainlit declares
+# the last one (`Requires-Python: <3.14.0`), and uv installs it on a newer
+# Python all the same: the server then starts and answers 500 to every file of
+# its own page, which stays blank. tests/test_ui.py holds this to the installed
+# Chainlit's metadata; PYTHON_CEILING in scripts/install-mac.sh follows it.
+UI_PYTHON = ((3, 11), (3, 13))
 
 # A bind address is not an origin: no browser sends `Origin: http://0.0.0.0:…`.
 # `0` and `::0` are the same wildcard written shorter, and `inet_aton` accepts
@@ -349,6 +356,20 @@ def prepare(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> Path:
     return root
 
 
+def check_python() -> None:
+    """Refuse a Python the web chat does not run on (`UI_PYTHON`), naming it,
+    the range and the command that gets a supported one. Only the web chat:
+    every other command runs on any Python the package installs on."""
+    if UI_PYTHON[0] <= sys.version_info[:2] <= UI_PYTHON[1]:
+        return
+    first, last = (f"{major}.{minor}" for major, minor in UI_PYTHON)
+    raise SystemExit(
+        f"the web chat does not run on Python {'.'.join(map(str, sys.version_info[:3]))}: "
+        f"it needs {first} to {last}, and {last} is the newest that Chainlit, which it is built "
+        f"on, supports. The other `ayl` commands are not affected. To run it on {last}: "
+        f"{hints.ui_on_python(last, hints.installed_version())}")
+
+
 def chainlit_command() -> str:
     """The `chainlit` console script beside the interpreter that is running
     this, or the bare name for PATH to resolve.
@@ -379,9 +400,12 @@ def start(root: Path, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     it before it loads the application module — which is what lets `app.py`
     trust that name in its `Host` check.
 
+    Refuses first on a Python the web chat does not run on (`check_python`).
+
     Apart from `prepare` so that a caller can tell the two failures apart: the
     only FileNotFoundError this raises is the `chainlit` executable, which
     `ayl ui` answers by naming the extra."""
+    check_python()
     environment = {**os.environ, "CHAINLIT_APP_ROOT": str(root),
                    "ASK_SCRATCH_DIR": str(scratch_dir())}
     return subprocess.call([chainlit_command(), "run", str(APP), "--host", host,

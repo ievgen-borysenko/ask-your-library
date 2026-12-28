@@ -9,14 +9,17 @@ import stat
 import subprocess
 import sys
 import tomllib
+from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
 from conftest import REPO, fresh_output as _out, run_fresh as _run
+from packaging.specifiers import SpecifierSet
 
 pytest.importorskip("chainlit")
 
 from ask_your_library.sanitize import LINE_BREAK_RE      # noqa: E402  (after the skip)
+from ask_your_library.ui import launcher      # noqa: E402
 
 # The Chainlit application, now inside the package (#30). Imported by name
 # rather than as a module of the checkout: `chainlit run` still loads the file
@@ -1266,6 +1269,23 @@ def test_the_clarify_timeout_is_five_minutes_unless_a_test_shortens_it(tmp_path)
     for bad in ("0", "-1", "soon", "1_0", "+5", "2.5", "25s", "²", "٢٥"):
         result = _run(code, check=False, **environment, AYL_CLARIFY_TIMEOUT_S=bad)
         assert result.returncode != 0 and "AYL_CLARIFY_TIMEOUT_S" in result.stderr
+
+
+# --- the Python the web chat runs on -------------------------------------------
+
+def test_the_python_range_is_the_one_the_installed_chainlit_declares():
+    """`launcher.UI_PYTHON` is what `ayl ui` refuses by and what the installer's
+    ceiling follows. A Chainlit release that moves its own bound fails here, so
+    the refusal cannot outlive its reason."""
+    declared = SpecifierSet(metadata("chainlit")["Requires-Python"])
+    (_, first), (_, last) = launcher.UI_PYTHON
+    accepted = [minor for minor in range(first, last + 9) if f"3.{minor}.99" in declared]
+    assert accepted == list(range(first, last + 1)), (
+        f"the installed Chainlit declares Python {declared}: set UI_PYTHON in "
+        "src/ask_your_library/ui/launcher.py to match, check that the page loads on the newest "
+        "series, then PYTHON_CEILING in scripts/install-mac.sh")
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["requires-python"].startswith(f">=3.{first}.")
 
 
 # --- the browser smoke run's own gate, without a browser ----------------------

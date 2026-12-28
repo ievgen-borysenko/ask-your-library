@@ -9,6 +9,7 @@ graph that explode if anything touches them. A router that quietly grew an
 environment read would pass every other test in this file.
 """
 import argparse
+import sys
 import tomllib
 from pathlib import Path
 
@@ -581,6 +582,13 @@ def test_doctor_reports_a_healthy_index_the_configured_path_does_not_hold(monkey
 
 
 # --- ui -----------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def supported_python(monkeypatch):
+    """`ayl ui` as on a Python the web chat runs on, whichever runs the suite
+    (the refusal is pinned in tests/test_ui_launcher.py)."""
+    monkeypatch.setattr(launcher, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+
 
 def test_ui_runs_chainlit_against_the_packaged_app_on_loopback(monkeypatch, tmp_path):
     """The web chat is in the wheel now: the app that runs is this package's
