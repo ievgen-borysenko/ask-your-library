@@ -2393,14 +2393,14 @@ def test_the_series_the_docs_and_ci_call_newest_is_the_newest_with_wheels():
     newest = next(minor for minor in range(floor, floor + 20) if macos_wheel_gaps(minor + 1))
     quick_start = (REPO / "docs" / "quick-start.md").read_text(encoding="utf-8")
     workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    job = workflow.split("\n  install-script:\n")[1].split("\n  workflows:\n")[0]
+    job = re.search(r"^  install-script:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)
     stated = {
         "docs/quick-start.md, the requirements":
-            re.search(r"to 3\.(\d+), the newest series its wheels cover", quick_start),
+            re.search(r"to\s+3\.(\d+),\s+the\s+newest\s+series\s+its\s+wheels\s+cover", quick_start),
         "docs/quick-start.md, the note under the clone's `uv sync`":
-            re.search(r"newer than 3\.(\d+) \(Homebrew", quick_start),
+            re.search(r"newer\s+than\s+3\.(\d+)\s+\(Homebrew", quick_start),
         "the python-version of the install-script job in .github/workflows/ci.yml":
-            re.search(r'python-version: "3\.(\d+)"', job)}
+            re.search(r'python-version: "3\.(\d+)"', job[1] if job else "")}
     wrong = [place for place, match in stated.items() if not match or int(match[1]) != newest]
     assert not wrong, (
         f"3.{newest} is the newest Python series uv.lock has a macOS wheel for of every compiled "
