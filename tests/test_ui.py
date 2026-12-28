@@ -1,18 +1,24 @@
 """UI rendering contracts that do not need a running Chainlit server.
 Skipped when the ui extra is not installed (a plain `uv sync` clone)."""
 import asyncio
+import contextlib
 import importlib
 import json
 import logging
 import os
+import re
+import signal
+import socket
 import stat
 import subprocess
 import sys
+import time
 import tomllib
 from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
+import requests
 from conftest import REPO, fresh_output as _out, run_fresh as _run
 from packaging.specifiers import SpecifierSet
 
@@ -1286,6 +1292,39 @@ def test_the_python_range_is_the_one_the_installed_chainlit_declares():
         "series, then PYTHON_CEILING in scripts/install-mac.sh")
     project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["requires-python"].startswith(f">=3.{first}.")
+
+
+def test_the_page_the_server_answers_with_comes_with_its_script(tmp_path):
+    """Without a browser: a server started as `ayl ui` starts it serves the
+    script its own page names, or, on a Python the web chat does not run on,
+    says so and stops. A page whose script answers 500 is blank."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    log = tmp_path / "server.log"
+    with log.open("w") as output:
+        server = subprocess.Popen(
+            [sys.executable, "-c", "from ask_your_library.ui import launcher\n"
+             f"raise SystemExit(launcher.run('127.0.0.1', {port}, ['--headless']))"],
+            cwd=tmp_path, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            env={**os.environ, "AYL_ALLOW_DEFAULT_LOGIN": "1", "AYL_ALLOW_START_WITHOUT_KEY": "1",
+                 "AYL_CHAINLIT_DIR": str(tmp_path / "root" / ".chainlit")})
+    try:
+        deadline, page = time.monotonic() + 120, ""
+        while not page and server.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.5)
+            with contextlib.suppress(OSError):
+                page = requests.get(f"http://127.0.0.1:{port}/", timeout=5).text
+        if sys.version_info[:2] > launcher.UI_PYTHON[1]:
+            assert server.wait(timeout=30) == 1 and "does not run on Python" in log.read_text()
+            return
+        assert page, log.read_text()
+        script = re.search(r'src="(/assets/[^"]+\.js)"', page)[1]
+        assert requests.get(f"http://127.0.0.1:{port}{script}", timeout=30).status_code == 200
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(server.pid, signal.SIGTERM)
+        server.wait(timeout=30)
 
 
 # --- the browser smoke run's own gate, without a browser ----------------------
