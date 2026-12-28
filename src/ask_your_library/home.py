@@ -96,7 +96,7 @@ def work_tree_allowed() -> bool:
 
 def ayl_home() -> Path:
     """`AYL_HOME`, resolved: the reader's own folder for what is never shared."""
-    return Path(config.AYL_HOME).expanduser().resolve()
+    return config.settled(config.AYL_HOME)
 
 
 def private_dir(*parts: str) -> Path:
@@ -108,6 +108,18 @@ def private_dir(*parts: str) -> Path:
 
 
 _announced: set[str] = set()        # the kinds whose override line this process has printed
+
+
+def home_first(place: Path) -> str:
+    """What a printed move says before its commands when `place`, the `AYL_HOME`
+    they move to, is itself inside a git work tree, else nothing."""
+    try:
+        if git_work_tree_of(place) is None:
+            return ""
+    except (OSError, RuntimeError):
+        pass
+    return ("AYL_HOME is not outside every git repository either: set it to a folder that is, "
+            "then run this again for the paths to move to. ")
 
 
 def refuse_in_work_tree(path: Path, kind: str, chosen_by: str = "AYL_HOME") -> Path:
@@ -153,7 +165,7 @@ def scratch_dir() -> Path:
     starts (`ui.launcher` hands its answer to the child), so the two cannot
     disagree. Read when called: nothing is created here."""
     named = os.environ.get("ASK_SCRATCH_DIR", "").strip()
-    return Path(named).expanduser().resolve() if named else ayl_home() / "scratch"
+    return config.settled(named) if named else ayl_home() / "scratch"
 
 
 def refuse_scratch_dir(folder: Path) -> Path:

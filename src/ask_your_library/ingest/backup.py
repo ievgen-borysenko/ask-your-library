@@ -247,6 +247,10 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     # database is only read, and is not judged.
     refuse_in_work_tree(db_path, "index", "the index path given")
     dest = Path(dest)
+    # The folder the copy goes into, not only the one named: `now` may hold a
+    # path of its own, and a checkout can sit between the two.
+    target = dest / (now or time.strftime("%Y%m%d-%H%M%S"))
+    refuse_in_work_tree(target, "backup", "the backup directory given")
     # A destination inside the index is a copy of a directory into itself:
     # `copytree` would race its own output, and at best the backup would
     # contain a partial copy of itself. Compared on the RESOLVED paths, so a
@@ -256,9 +260,6 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
         raise BackupError(
             f"refusing to back up {db_path} into {dest}: that is inside the index itself, so the "
             f"copy would contain the copy. Name a directory outside it.")
-    refuse_in_work_tree(dest, "backup", "the backup directory given")
-    stamp = now or time.strftime("%Y%m%d-%H%M%S")
-    target = dest / stamp
     if target.exists():
         raise BackupError(f"{target} already exists — give --backup another directory, or "
                           f"wait a second and run it again")

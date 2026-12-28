@@ -166,8 +166,8 @@ def legacy_chat_db_notice(old: Path) -> str:
     new = app_root() / ".chainlit"
     return (f"note: the web chat's history is read from {old}, the old default. The default "
             f"is now {new}; the old place is read until {config.LEGACY_DB_SUNSET}, when it "
-            f"becomes an error. Nothing is moved for you: with the web chat stopped, move "
-            f"chat.db (and a chat.db-wal / chat.db-shm beside it) into "
+            f"becomes an error. Nothing is moved for you. {home.home_first(new)}With the web chat "
+            f"stopped, move chat.db (and a chat.db-wal / chat.db-shm beside it) into "
             f"{shlex.quote(str(new))}, or set AYL_CHAINLIT_DIR={shlex.quote(str(old.parent))} "
             f"to keep it where it is, with AYL_ALLOW_WORK_TREE=1 too if that is inside a git "
             f"repository.")
@@ -195,7 +195,7 @@ def chainlit_dir() -> Path:
     The working directory is never a branch here; see `app.py`."""
     named = os.environ.get("AYL_CHAINLIT_DIR")
     if named:
-        return Path(named).expanduser().resolve()
+        return config.settled(named)
     legacy = legacy_chat_db()
     if legacy is not None:
         return legacy.parent

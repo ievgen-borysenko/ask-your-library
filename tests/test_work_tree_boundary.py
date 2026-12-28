@@ -12,6 +12,7 @@ Every folder name carries MARK, so a refusal that printed a path would show it.
 """
 import errno
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -106,6 +107,8 @@ def scratchpads(r, at):
 
 def web_chat(r, at):
     r.env("AYL_CHAINLIT_DIR", str(at / "ui" / ".chainlit"))
+    r.set(launcher, "start", lambda *_: shutil.copy(r.lib.copy / "chat.db",
+                                                    launcher.chainlit_dir() / "chat.db") and 0)
     return ayl.main(["ui"])
 
 
@@ -204,7 +207,7 @@ def test_git_add_finds_the_reader_s_text_only_with_the_override(use, reader, tmp
     capsys.readouterr()
     reader.env(OVERRIDE, "1")
     assert not status_of(use, reader, at)
-    assert staged(tree) != []
+    assert [name for name in staged(tree) if Path(name).name == "chat.db" or use is not web_chat]
     [note] = boundary_lines(capsys.readouterr().err)
     assert note.startswith(f"note: {LOCATIONS[use]} {INSIDE}") and f"{OVERRIDE}=1 allows it" in note
     assert MARK not in note
@@ -301,7 +304,9 @@ def test_a_command_that_reads_never_opens_a_refused_index(argv, reader, tmp_path
     before = files(tree)
     extra = {"doctor": [str(at / "index")] if "--db" in argv else [],
              "backup": [str(reader.out)]}.get(argv[0], [])
-    assert ayl.main([*argv, *extra]) != 0
+    # no Ollama goes before the refusal in a status, as before every other problem
+    assert ayl.main([*argv, *extra]) == {"doctor": preflight.EXIT_NO_LOCAL_RUNTIME}.get(argv[0], 1)
+    assert preflight.exit_code(preflight.check_environment(index_only=True)) == 1
     assert len(boundary_lines(capsys.readouterr().err)) == 1
     assert files(tree) == before
 
@@ -314,6 +319,13 @@ def test_backup_judges_the_index_it_is_given(reader, tmp_path, no_index_opened):
     with pytest.raises(home.WorkTreeRefusal, match="the index path given puts the index"):
         backup(at / "index", reader.out)
     assert not reader.out.exists() and list(at.iterdir()) == [at / "index"]
+
+
+def test_backup_judges_the_folder_it_writes_not_only_the_one_named(reader, tmp_path):
+    tree, _ = checkout(tmp_path / "archive")
+    with pytest.raises(home.WorkTreeRefusal, match="the backup directory given"):
+        backup(reader.lib.db, tmp_path / "archive", now=f"{tree.name}/12-28")
+    assert files(tree) == ["sub"]
 
 
 @pytest.mark.parametrize("inside", ["the working directory", "the home folder", "neither"])
@@ -346,10 +358,41 @@ def test_the_move_the_old_default_notices_print_is_accepted_in_a_checkout(reader
     notice = config.legacy_db_notice(config.DB_CHOICE)
     printed = notice.split("To move it: `", 1)[1].split("`", 1)[0].split()
     assert ayl.main(["backup", str(reader.out)]) == 1
-    reader.env(*printed[0].split("="))
-    assert printed[-2:] == ["backup", "<dir>"] and ayl.main(["backup", str(reader.out)]) == 0
+    with pytest.MonkeyPatch.context() as only_the_backup:
+        only_the_backup.setenv(*printed[0].split("="))
+        assert printed[-2:] == ["backup", "<dir>"] and ayl.main(["backup", str(reader.out)]) == 0
+    [copy] = reader.out.iterdir()
+    printed = shlex.split(notice.split("then `", 1)[1].split("`", 1)[0])
+    assert ayl.main(["restore", str(copy), *printed[printed.index("--db"):]]) == 0
     for text in (notice, launcher.legacy_chat_db_notice(tree / ".chainlit" / "chat.db")):
         assert f"where it is, with {OVERRIDE}=1 too if that is inside a git repository" in text
+
+
+def test_a_printed_move_into_a_checkout_sends_the_reader_out_of_it_first(reader, tmp_path):
+    tree, at = checkout(tmp_path)
+    choice = config.DbPathChoice(at / "data" / "lancedb", 2, "old")
+
+    def notices():
+        return (config.legacy_db_notice(choice),
+                launcher.legacy_chat_db_notice(tree / ".chainlit" / "chat.db"))
+    reader.unset("AYL_CHAINLIT_DIR")                    # set, that notice is never printed
+    reader.set(config, "AYL_HOME", at / "state")
+    for text in notices():
+        assert "AYL_HOME is not outside every git repository either: set it to a folder" in text
+    reader.set(config, "AYL_HOME", reader.out)
+    assert not any("AYL_HOME is not outside" in text for text in notices())
+
+
+@pytest.mark.parametrize("dry", [["--dry-run"], []], ids=["dry run", "real run"])
+def test_ayl_init_reports_a_refused_demo_cache_in_one_line(dry, reader, machine,  # noqa: F811
+                                                           tmp_path, capsys):
+    """Only the cache is a link into a checkout; the demo index beside it is not."""
+    tree, at = checkout(tmp_path)
+    (machine.home / "demo").mkdir(parents=True)
+    (machine.home / "demo" / "cache").symlink_to(at)
+    assert init("--demo", *dry) == preflight.EXIT_NOT_READY
+    assert len(boundary_lines(capsys.readouterr().err)) == 1
+    assert machine.builds == [] and files(tree) == ["sub"]
 
 
 @pytest.mark.parametrize("clause", [1, 2])
@@ -407,6 +450,25 @@ def test_a_chat_db_that_is_a_link_into_a_work_tree_is_refused(reader, tmp_path):
     reader.env("AYL_CHAINLIT_DIR", str(reader.out))
     with pytest.raises(home.WorkTreeRefusal, match="the chat database"):
         launcher.refuse_work_tree()
+
+
+@pytest.mark.parametrize("setting", ["AYL_CHAINLIT_DIR", "ASK_SCRATCH_DIR"])
+def test_a_link_loop_is_refused_without_its_path(setting, reader, tmp_path):
+    loop = tmp_path / MARK
+    loop.symlink_to(loop)
+    reader.env("AYL_CHAINLIT_DIR", str(reader.out))
+    reader.env(setting, str(loop))
+    with pytest.raises(home.WorkTreeRefusal, match=f"{setting} .*could not be checked") as refused:
+        launcher.refuse_work_tree()
+    assert MARK not in str(refused.value)
+    for use in (lambda: backup(reader.lib.db, loop), lambda: restore(reader.lib.copy, loop)):
+        with pytest.raises(home.WorkTreeRefusal, match="could not be checked") as refused:
+            use()
+        assert MARK not in str(refused.value)
+    child = run_fresh("from ask_your_library import config, home\ntry: config.confirm_db_path()\n"
+                      "except home.WorkTreeRefusal as error: print(error)\n", AYL_HOME=str(loop))
+    assert "AYL_HOME puts the index in a folder that could not be checked" in child.stdout
+    assert MARK not in child.stdout + child.stderr
 
 
 def test_the_old_chat_db_of_a_checkout_is_refused_by_its_name(reader, tmp_path):

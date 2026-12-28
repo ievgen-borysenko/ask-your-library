@@ -180,6 +180,17 @@ class DbPathChoice(NamedTuple):
     reason: str
 
 
+def settled(path: str | Path) -> Path:
+    """`path` with its `~` expanded and its links followed. One that cannot be
+    (a link loop, an unknown `~name`) comes back as given: `home.refuse_in_work_tree`
+    then refuses it in its own words, where `resolve` raises on Python 3.12
+    with the path in the message."""
+    try:
+        return Path(path).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return Path(path)
+
+
 def resolve_db_path(named: str | None = None, cwd: Path | None = None,
                     backend: str | None = None, home: Path | None = None) -> DbPathChoice:
     """The three-clause rule, in order. Pure: it reads, and prints and creates
@@ -214,7 +225,7 @@ def resolve_db_path(named: str | None = None, cwd: Path | None = None,
             f"LIBRARY_DB_PATH is unset and the working directory holds an index at the old "
             f"default, {LEGACY_DB_PATH} (it has a {table} table): it is read where it is "
             f"until {LEGACY_DB_SUNSET}, and nothing is moved"))
-    default = Path(AYL_HOME if home is None else home).expanduser().resolve() / "index"
+    default = settled(AYL_HOME if home is None else home) / "index"
     why = (f"{LEGACY_DB_PATH} here has no {table} table" if legacy.is_dir()
            else f"there is no {LEGACY_DB_PATH} in the working directory")
     return DbPathChoice(default, 3, f"LIBRARY_DB_PATH is unset and {why}, so the default "
@@ -235,13 +246,14 @@ def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
 
     The old place is usually a checkout, where every command refuses the index
     (ADR-032), so the backup and the way to keep it both name the override."""
-    base = Path(AYL_HOME if home is None else home).expanduser().resolve()
+    from .home import home_first                # home imports this module
+    base = settled(AYL_HOME if home is None else home)
     index, chat = shlex.quote(str(base / "index")), shlex.quote(str(base / "ui" / ".chainlit" /
                                                                   "chat.db"))
     return (f"note: reading the index at {choice.path}, the old default. The default is now "
             f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
-            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. To move "
-            f"it: `AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
+            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. "
+            f"{home_first(base)}To move it: `AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
             f"--chat-db {chat}`, then move "
             f"{LEGACY_DB_PATH} out of this directory, and the checkout's .chainlit/chat.db "

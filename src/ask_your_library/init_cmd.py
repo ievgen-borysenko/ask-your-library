@@ -519,6 +519,16 @@ def demo_cache() -> Path:
     return home.private_dir("demo", "cache")
 
 
+def demo_cache_refusal() -> str | None:
+    """What refuses the demo build's cache, or None. Its folder can be a link
+    of its own, so a demo index that is let through says nothing of it."""
+    try:
+        demo_cache()
+    except RuntimeError as error:
+        return str(error)
+    return None
+
+
 def build_demo(path: Path, backend: str, full: bool, cache: Path) -> int:
     """The demo library, built by the script that has always built it, with
     its own stages, checksums, staging tables and ingest lock: run as that
@@ -818,6 +828,9 @@ def _run(args) -> int:
                        "other_backend" else detail)
                 problem(f"{target} is not built over: {why}. Move it aside to build "
                         f"{label} there.")
+                demo_missed = True
+            elif (refusal := demo_cache_refusal()) is not None:
+                problem(refusal)
                 demo_missed = True
             elif dry:
                 will_build = True

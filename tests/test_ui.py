@@ -1329,6 +1329,7 @@ def test_a_server_started_without_ayl_ui_judges_its_places_first(ui, monkeypatch
     monkeypatch.setattr(home, "_announced", set())
     module = importlib.import_module(UI_MODULE)
     assert place in (module.CHAINLIT_DIR, module.SCRATCH_DIR)
+    assert module.CHAT_DB_PATH.is_file()                # what the refusal kept out
 
 
 def test_the_starters_never_open_a_refused_index(ui, monkeypatch, tmp_path):

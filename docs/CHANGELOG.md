@@ -9,7 +9,8 @@
   index (`LIBRARY_DB_PATH`, the old `data/lancedb`, `AYL_HOME`, `--db`), the scratchpads, the web
   chat's database, the directory of a backup and what a restore writes are each judged once, when a
   command starts to use them and before anything is written; a command that only reads a refused
-  index stops too, with exit 1.
+  index stops too, with exit 1, or with the status of a missing Ollama or key when `ayl doctor` or
+  `ayl ask` reports one beside it.
   `AYL_ALLOW_WORK_TREE=1` allows it, with one line on stderr per kind of data; it does not reach
   `config.env` or the local cards of the engineer's shelf, refused as before. A refusal names the
   setting and prints no path, and a folder that cannot be checked is refused. `ayl restore` onto a

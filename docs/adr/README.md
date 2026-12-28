@@ -1296,7 +1296,8 @@ builds for the reader points, and nothing of it defaults into the working direct
 
 *Amended 2026-12-27 by [ADR-032](#adr-032-the-readers-text-is-refused-inside-a-git-work-tree-with-one-override):* the last column and the
 two exceptions below (a named path, the scratchpads and chat state) no longer hold. Every row is
-refused inside a git work tree, whatever setting chose the place, unless `AYL_ALLOW_WORK_TREE=1`.
+refused inside a git work tree, whatever setting chose the place, unless `AYL_ALLOW_WORK_TREE=1`,
+which does not reach the local cards or `config.env`.
 
 What is **not** moved by default: the demo corpus's downloads and prepared texts (`data/raw/`,
 `data/prepared/`), which `scripts/ingest_demo_corpus.py` stages in the checkout when it is run

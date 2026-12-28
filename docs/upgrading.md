@@ -42,7 +42,8 @@ Otherwise move what the line names:
 
   ```bash
   AYL_ALLOW_WORK_TREE=1 uv run ayl backup ~/ayl-backups     # the index, and the chat database
-  uv run ayl restore ~/ayl-backups/<timestamp> --db ~/AskYourLibrary/index \
+  BACKUP=~/ayl-backups/20261228-101500                      # the folder the backup printed
+  uv run ayl restore "$BACKUP" --db ~/AskYourLibrary/index \
       --chat-db ~/AskYourLibrary/ui/.chainlit/chat.db
   uv run ayl doctor --db ~/AskYourLibrary/index             # the same books
   ```
@@ -264,7 +265,8 @@ the web chat's database, unless `AYL_ALLOW_WORK_TREE=1` ([From 0.5.x to 0.6.0](#
 
 ```bash
 AYL_ALLOW_WORK_TREE=1 uv run ayl backup ~/ayl-backups   # the index rule 2 found, and the chat db
-uv run ayl restore ~/ayl-backups/<timestamp> --db ~/AskYourLibrary/index \
+BACKUP=~/ayl-backups/20261228-101500                # the folder the backup printed
+uv run ayl restore "$BACKUP" --db ~/AskYourLibrary/index \
     --chat-db ~/AskYourLibrary/ui/.chainlit/chat.db
 uv run ayl doctor --db ~/AskYourLibrary/index      # the same books, the same stamps
 mv data/lancedb ~/ayl-old-index                     # out of the working directory, so rule 2
