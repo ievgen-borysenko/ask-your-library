@@ -403,6 +403,30 @@ def test_missing_key_refuses_to_start_before_anyone_logs_in(monkeypatch, tmp_pat
     sys.modules.pop(UI_MODULE, None)
 
 
+def test_an_old_history_gets_the_fixed_line_when_its_new_place_is_refused(monkeypatch, tmp_path,
+                                                                          capsys):
+    """The web chat's own start: the history at the old default is read where it
+    is, and the notice whose move would be refused gives way to the fixed line."""
+    from ask_your_library import config, home
+    from ask_your_library.ui import launcher
+    old, state = tmp_path / "clone" / ".chainlit", tmp_path / "state"
+    for folder in (old, state, tmp_path / "repo" / ".git"):
+        folder.mkdir(parents=True)
+    (old / "chat.db").write_bytes(b"")
+    (state / "ui").symlink_to(tmp_path / "repo")         # the new default alone is in a repository
+    monkeypatch.setattr(config, "AYL_HOME", str(state))
+    monkeypatch.setattr(launcher, "REPO_ROOT", str(tmp_path / "clone"))
+    monkeypatch.delenv("AYL_CHAINLIT_DIR", raising=False)
+    for name in ("AYL_ALLOW_DEFAULT_LOGIN", "AYL_ALLOW_START_WITHOUT_KEY"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "test-secret")
+    sys.modules.pop(UI_MODULE, None)
+    assert importlib.import_module(UI_MODULE).CHAINLIT_DIR == old
+    sys.modules.pop(UI_MODULE, None)
+    printed = capsys.readouterr().err
+    assert home.OLD_DEFAULT["chat"] in printed and str(tmp_path) not in printed
+
+
 def test_the_fully_local_mode_starts_with_no_key_at_all(tmp_path):
     """The mirror of the test above: LLM_BACKEND=ollama with local embeddings
     needs no OpenRouter account, so the same keyless server must come up —

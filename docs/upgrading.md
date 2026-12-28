@@ -99,7 +99,8 @@ These commands take both out of a repository, and out of the old defaults, `data
    mv .chainlit ~/ayl-old-chainlit
    ```
 
-5. Delete `LIBRARY_DB_PATH` and `AYL_CHAINLIT_DIR` from your `.env`, or wherever you set them. While
+5. Delete from your `.env`, or wherever you set it, the setting whose data you moved:
+   `LIBRARY_DB_PATH` for the index, `AYL_CHAINLIT_DIR` for the history. While
    `AYL_CHAINLIT_DIR` is set, the web chat reads `chat.db` in the folder it names and in no other;
    unset, in `$AYL_HOME/ui/.chainlit/`. Its login secret is not in a backup: the next start makes a
    new one, and you log in again.
