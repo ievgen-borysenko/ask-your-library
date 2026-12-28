@@ -2382,7 +2382,8 @@ def test_the_ceiling_is_the_newest_python_series_the_whole_environment_runs_on()
         f"compiled package: set PYTHON_CEILING=3.{minor + 1} in scripts/install-mac.sh, and with it the 3.{minor} "
         f"that README.md states (the install-mac.sh paragraph of \"From a clone\"), the 3.{minor} "
         "of docs/quick-start.md (the requirements, the note under the clone's `uv sync`, and "
-        "the install-mac.sh paragraph).")
+        "the install-mac.sh paragraph), the `--python` of the web chat's commands in both, and "
+        "the python-version of the test-ui job in ci.yml.")
 
 
 def test_the_series_the_docs_and_ci_call_newest_is_the_newest_with_wheels():

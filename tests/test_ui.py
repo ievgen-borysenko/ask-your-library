@@ -1,4 +1,5 @@
-"""UI rendering contracts that do not need a running Chainlit server.
+"""UI contracts that need no browser and no server already running (the
+served-script test starts and stops its own).
 Skipped when the ui extra is not installed (a plain `uv sync` clone)."""
 import asyncio
 import contextlib
@@ -1289,15 +1290,17 @@ def test_the_python_range_is_the_one_the_installed_chainlit_declares():
     assert accepted == list(range(first, last + 1)), (
         f"the installed Chainlit declares Python {declared}: set UI_PYTHON in "
         "src/ask_your_library/hints.py to match, check that the page loads on the newest "
-        "series, then PYTHON_CEILING in scripts/install-mac.sh")
+        "series, then PYTHON_CEILING in scripts/install-mac.sh, the `--python` of the web chat's "
+        "commands in README.md and docs/quick-start.md, and test-ui's python-version in ci.yml")
     project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["requires-python"].startswith(f">=3.{first}.")
 
 
+@pytest.mark.skipif(sys.version_info[:2] > hints.UI_PYTHON[1],
+                    reason="refused on this Python: tests/test_ui_launcher.py")
 def test_the_page_the_server_answers_with_comes_with_its_script(tmp_path):
     """Without a browser: a server started as `ayl ui` starts it serves the
-    script its own page names, or, on a Python the web chat does not run on,
-    says so and stops. A page whose script answers 500 is blank."""
+    script its own page names. A page whose script answers 500 is blank."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -1320,16 +1323,17 @@ def test_the_page_the_server_answers_with_comes_with_its_script(tmp_path):
             time.sleep(0.5)
             with contextlib.suppress(OSError):
                 page = browser.get(f"http://127.0.0.1:{port}/", timeout=5).text
-        if sys.version_info[:2] > hints.UI_PYTHON[1]:
-            assert server.wait(timeout=30) == 1 and "does not run on Python" in log.read_text()
-            return
         assert page, log.read_text()
-        script = re.search(r'src="(/assets/[^"]+\.js)"', page)[1]
-        assert browser.get(f"http://127.0.0.1:{port}{script}", timeout=30).status_code == 200
+        script = re.search(r'src="(/assets/[^"]+\.js)"', page)
+        assert script, page
+        assert browser.get(f"http://127.0.0.1:{port}{script[1]}", timeout=30).status_code == 200
     finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(server.pid, signal.SIGTERM)
-        server.wait(timeout=30)
+        # Not reaped yet, so the group is still ours. SIGKILL, and to the group:
+        # the launcher dies of a SIGTERM while the server under it may outlive one.
+        if server.returncode is None:
+            with contextlib.suppress(OSError):
+                os.killpg(server.pid, signal.SIGKILL)
+            server.wait(timeout=30)
 
 
 # --- the browser smoke run's own gate, without a browser ----------------------

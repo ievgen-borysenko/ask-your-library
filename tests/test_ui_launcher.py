@@ -36,11 +36,14 @@ PACKAGE_DATA = ("ask_your_library/ui/chainlit_config.toml",
                 "ask_your_library/ui/welcome.md")
 
 
+CHECK_PYTHON = launcher.check_python
+
+
 @pytest.fixture(autouse=True)
 def supported_python(monkeypatch):
     """Every start here is one on a Python the web chat runs on, whichever runs
-    the suite; the refusal's own test narrows the range again."""
-    monkeypatch.setattr(launcher.hints, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+    the suite; the refusal's own test puts the check back."""
+    monkeypatch.setattr(launcher, "check_python", lambda: None)
     monkeypatch.setattr(launcher, "find_spec", lambda name: name)      # with the ui extra
 
 
@@ -299,6 +302,7 @@ def test_a_python_chainlit_does_not_support_is_refused_before_the_server_starts(
     script and stylesheet: a blank page and no error the reader can see."""
     running = sys.version_info[1]
     monkeypatch.setattr("ask_your_library.paths.REPO_ROOT", checkout)
+    monkeypatch.setattr(launcher, "check_python", CHECK_PYTHON)
     monkeypatch.setattr(launcher.hints, "UI_PYTHON", ((3, 0), (3, running - 1)))
     monkeypatch.setattr(launcher.subprocess, "call",
                         lambda *a, **k: pytest.fail("the server was started"))

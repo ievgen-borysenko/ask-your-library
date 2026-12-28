@@ -583,11 +583,14 @@ def test_doctor_reports_a_healthy_index_the_configured_path_does_not_hold(monkey
 
 # --- ui -----------------------------------------------------------------------
 
+CHECK_PYTHON = launcher.check_python
+
+
 @pytest.fixture(autouse=True)
 def supported_python(monkeypatch):
     """`ayl ui` as on a Python the web chat runs on, whichever runs the suite
     (the refusal is pinned in tests/test_ui_launcher.py)."""
-    monkeypatch.setattr(hints, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+    monkeypatch.setattr(launcher, "check_python", lambda: None)
     monkeypatch.setattr(launcher, "find_spec", lambda name: name)      # with the ui extra
 
 
@@ -634,6 +637,7 @@ def test_ui_on_an_unsupported_python_is_refused_before_the_app_root_is_touched(m
     config.parent.mkdir(parents=True)
     config.write_text("as it was")
     monkeypatch.setenv("AYL_CHAINLIT_DIR", str(config.parent))
+    monkeypatch.setattr(launcher, "check_python", CHECK_PYTHON)
     monkeypatch.setattr(hints, "UI_PYTHON", ((3, 0), (3, sys.version_info[1] - 1)))
     with pytest.raises(SystemExit, match="does not run on Python"):
         ayl.main(["ui"])
