@@ -33,8 +33,8 @@ step_no=0
 OLLAMA_WAIT_S=60
 # The newest Python series the environment this script builds runs on: every
 # compiled package in uv.lock has a macOS wheel for it, and the web chat, which
-# step 9 always installs, supports it (UI_PYTHON in src/ask_your_library/ui/
-# launcher.py; on 3.14 its page stays blank). Left to itself uv takes the first
+# step 9 always installs, supports it (UI_PYTHON in src/ask_your_library/
+# hints.py; on 3.14 its page stays blank). Left to itself uv takes the first
 # interpreter it finds that meets requires-python, and on a Mac whose only
 # Python is newer than the wheels `uv sync` falls back to source builds that
 # need a Rust toolchain and fail (#158; when this was written, 3.15 had no wheel

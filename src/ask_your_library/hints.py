@@ -20,6 +20,14 @@ from . import paths
 
 REPO_URL = "https://github.com/ievgen-borysenko/ask-your-library"
 
+# The first and the last Python series the web chat runs on. Chainlit declares
+# the last one (`Requires-Python: <3.14.0`), and uv installs it on a newer
+# Python all the same: the server then starts and answers 500 to every file of
+# its own page, which stays blank. `ui.launcher.check_python` refuses by it and
+# the install lines below name it. tests/test_ui.py holds this to the installed
+# Chainlit's metadata; PYTHON_CEILING in scripts/install-mac.sh follows it.
+UI_PYTHON = ((3, 11), (3, 13))
+
 
 def installed_version() -> str:
     """The installed distribution's version, or "unknown" (a source tree
@@ -66,17 +74,25 @@ def ui_extra(version: str) -> str:
 
     A tool install is re-installed with the extra: uv takes a git source with
     an extra in the PEP 508 form `name[extra] @ git+URL@tag`. `version` is
-    the installed one, so the line names the release already installed."""
+    the installed one, so the line names the release already installed. It
+    names the newest Python the web chat runs on as well: a forced re-install
+    picks its interpreter afresh, and uv's own choice may be a newer one."""
     if from_clone():
         return "`uv run --extra ui ayl ui`, or `uv sync --extra ui` once"
     tag = f"@v{version}" if version and version != "unknown" else ""
-    return f"`uv tool install --force 'ask-your-library[ui] @ git+{REPO_URL}{tag}'`"
+    return (f"`uv tool install --force --python {newest_ui_python()} "
+            f"'ask-your-library[ui] @ git+{REPO_URL}{tag}'`")
 
 
-def ui_on_python(series: str, version: str) -> str:
-    """How to get the web chat on Python `series` on this install, in backticks.
+def newest_ui_python() -> str:
+    """The last series of `UI_PYTHON`, as `--python` takes it."""
+    return "{}.{}".format(*UI_PYTHON[1])
+
+
+def ui_on_python(version: str) -> str:
+    """How to get the web chat on a Python it runs on, in backticks.
     `--python` outranks an exported UV_PYTHON, and uv installs a series it
     does not have."""
     if from_clone():
-        return f"`uv run --python {series} --extra ui ayl ui`"
-    return ui_extra(version).replace("--force", f"--force --python {series}")
+        return f"`uv run --python {newest_ui_python()} --extra ui ayl ui`"
+    return ui_extra(version)

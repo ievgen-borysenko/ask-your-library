@@ -2355,12 +2355,12 @@ def test_the_wheel_reader_reads_the_tags_that_decide_a_series():
 def test_the_ceiling_is_the_newest_python_series_the_whole_environment_runs_on():
     """Every series from the floor up to PYTHON_CEILING has a macOS wheel of
     every compiled package in uv.lock and runs the web chat, which step 9 always
-    installs (`launcher.UI_PYTHON`, held to the installed Chainlit by
+    installs (`hints.UI_PYTHON`, held to the installed Chainlit by
     tests/test_ui.py); the series after it fails one of the two. The first half
     keeps step 9 off source builds and off a web chat that cannot start; the
     second is the reminder to raise the ceiling. With the 2026-12 lock the
     wheels reach 3.14 and the web chat 3.13."""
-    from ask_your_library.ui.launcher import UI_PYTHON
+    from ask_your_library.hints import UI_PYTHON
     floor_major, floor_minor = python_floor()
     major, minor = python_ceiling()
     assert floor_major == major == 3

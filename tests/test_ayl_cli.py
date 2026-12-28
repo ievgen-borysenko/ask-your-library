@@ -17,7 +17,7 @@ import lancedb
 import pytest
 import requests
 
-from ask_your_library import ayl, cli, library
+from ask_your_library import ayl, cli, hints, library
 from ask_your_library.catalog import render_catalog, run_catalog
 from ask_your_library.embeddings import OllamaEmbedder
 from ask_your_library.i18n import t
@@ -587,7 +587,7 @@ def test_doctor_reports_a_healthy_index_the_configured_path_does_not_hold(monkey
 def supported_python(monkeypatch):
     """`ayl ui` as on a Python the web chat runs on, whichever runs the suite
     (the refusal is pinned in tests/test_ui_launcher.py)."""
-    monkeypatch.setattr(launcher, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+    monkeypatch.setattr(hints, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
 
 
 def test_ui_runs_chainlit_against_the_packaged_app_on_loopback(monkeypatch, tmp_path):
@@ -640,7 +640,8 @@ def test_ui_without_chainlit_names_the_extra(monkeypatch, tmp_path, capsys):
 def test_ui_without_chainlit_in_a_tool_install_names_the_reinstall(monkeypatch, tmp_path,
                                                                    capsys):
     """A tool install has no project to `uv sync`: the extra comes with a
-    re-install, in the form uv takes for an extra on a git source."""
+    re-install, in the form uv takes for an extra on a git source, and on a
+    Python the web chat runs on: a forced re-install picks its own otherwise."""
     from ask_your_library import paths
     monkeypatch.setattr(paths, "REPO_ROOT", "")
     monkeypatch.setattr(cli, "package_version", lambda: "0.5.0")
@@ -652,7 +653,7 @@ def test_ui_without_chainlit_in_a_tool_install_names_the_reinstall(monkeypatch, 
 
     assert ayl.main(["ui"]) == 1
     err = capsys.readouterr().err
-    assert ("uv tool install --force 'ask-your-library[ui] @ "
+    assert (f"uv tool install --force --python {hints.newest_ui_python()} 'ask-your-library[ui] @ "
             "git+https://github.com/ievgen-borysenko/ask-your-library@v0.5.0'") in err
     assert "uv run" not in err and "uv sync" not in err
 

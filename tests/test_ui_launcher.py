@@ -40,7 +40,7 @@ PACKAGE_DATA = ("ask_your_library/ui/chainlit_config.toml",
 def supported_python(monkeypatch):
     """Every start here is one on a Python the web chat runs on, whichever runs
     the suite; the refusal's own test narrows the range again."""
-    monkeypatch.setattr(launcher, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+    monkeypatch.setattr(launcher.hints, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
 
 
 def written_config(root: Path) -> dict:
@@ -298,7 +298,7 @@ def test_a_python_chainlit_does_not_support_is_refused_before_the_server_starts(
     script and stylesheet: a blank page and no error the reader can see."""
     running = sys.version_info[1]
     monkeypatch.setattr("ask_your_library.paths.REPO_ROOT", checkout)
-    monkeypatch.setattr(launcher, "UI_PYTHON", ((3, 0), (3, running - 1)))
+    monkeypatch.setattr(launcher.hints, "UI_PYTHON", ((3, 0), (3, running - 1)))
     monkeypatch.setattr(launcher.subprocess, "call",
                         lambda *a, **k: pytest.fail("the server was started"))
     with pytest.raises(SystemExit) as refusal:

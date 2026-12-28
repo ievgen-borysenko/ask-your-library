@@ -21,7 +21,7 @@ import requests
 
 from ask_your_library import ayl, config, dataflow, home, init_cmd, ollama, paths, preflight
 from ask_your_library.embeddings import OllamaEmbedder
-from ask_your_library.hints import command
+from ask_your_library.hints import command, newest_ui_python
 from ask_your_library.index_meta import expected_chunker, write_index_meta
 from ask_your_library.i18n import t
 from ask_your_library.ingest.ledger import open_ledger
@@ -525,7 +525,8 @@ def test_installed_as_a_tool_no_hint_says_uv_run(machine, capsys):
     out = capsys.readouterr().out
     assert "uv run" not in out
     assert "  ayl add ~/books" in out and "AYL_ALLOW_DEFAULT_LOGIN=1 ayl ui" in out
-    assert "uv tool install --force 'ask-your-library[ui] @ git+" in out
+    assert (f"uv tool install --force --python {newest_ui_python()} "
+            "'ask-your-library[ui] @ git+") in out
     assert "demo library: not built. It is built from a clone, where `ayl init --demo`" in out
 
 
