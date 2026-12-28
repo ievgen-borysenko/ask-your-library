@@ -48,6 +48,7 @@ from pathlib import Path
 
 import chainlit as cl
 import chainlit.auth.cookie as chainlit_cookie
+from chainlit.data.utils import queue_until_user_message
 from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
 from chainlit.server import app as chainlit_app
 from sqlalchemy import URL
@@ -360,6 +361,64 @@ with contextlib.closing(sqlite3.connect(CHAT_DB_PATH)) as _connection:
 own_read_write_only(CHAT_DB_PATH)
 
 
+class ChatDataLayer(SQLAlchemyDataLayer):
+    """Chainlit's data layer with its saves in a queue.
+
+    Chainlit starts every save as a task of its own and waits for none of them,
+    and the stock layer gives each statement its own connection. SQLite has one
+    write lock and no queue for it, so a save could time out and be dropped with
+    a warning, a step's empty "created" write could land after its finished one,
+    and a reload or a stop could overtake saves still waiting.
+
+    asyncio.Lock serves its waiters in arrival order, and that is the queue.
+    Always taken in the order steps, threads, statement: `create_step` calls
+    `update_thread`, and both run statements. They order one process only; a
+    second server on the same file still meets SQLite's own lock."""
+
+    # The undecorated methods: the decorator below has already done its work by
+    # the time they run. Looked up here so that a Chainlit without them fails at
+    # startup, not inside a task whose error nobody reads.
+    _create_step = SQLAlchemyDataLayer.create_step.__wrapped__
+    _delete_step = SQLAlchemyDataLayer.delete_step.__wrapped__
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._steps = asyncio.Lock()
+        self._threads = asyncio.Lock()
+        self._statement = asyncio.Lock()
+
+    async def execute_sql(self, query, parameters):
+        async with self._statement:
+            return await super().execute_sql(query, parameters)
+
+    @queue_until_user_message()
+    async def create_step(self, step_dict):     # update_step ends here too
+        async with self._steps:
+            await self._create_step(step_dict)
+
+    @queue_until_user_message()
+    async def delete_step(self, step_id):
+        async with self._steps:
+            await self._delete_step(step_id)
+
+    async def update_thread(self, *args, **kwargs):
+        async with self._threads:
+            await super().update_thread(*args, **kwargs)
+
+    async def get_thread(self, thread_id):
+        async with self._steps, self._threads:
+            return await super().get_thread(thread_id)
+
+    async def delete_thread(self, thread_id):   # a save landing later would bring it back
+        async with self._steps:
+            await super().delete_thread(thread_id)
+
+    async def close(self):
+        await asyncio.sleep(0)                  # saves created just now reach the queue
+        async with self._steps, self._threads:  # Chainlit exits the process after this
+            await super().close()
+
+
 @cl.data_layer
 def data_layer():
     # A URL object, not an f-string: SQLAlchemy 2.1 percent-decodes the database
@@ -369,7 +428,7 @@ def data_layer():
     # would silently not be saved (a `?` in the name cut the path short on any
     # version). `URL.create` takes the path as it is, and the layer hands the
     # object to `create_async_engine` unchanged.
-    return SQLAlchemyDataLayer(conninfo=URL.create("sqlite+aiosqlite", database=str(CHAT_DB_PATH)))
+    return ChatDataLayer(conninfo=URL.create("sqlite+aiosqlite", database=str(CHAT_DB_PATH)))
 
 
 @cl.password_auth_callback
