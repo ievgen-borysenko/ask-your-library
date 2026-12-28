@@ -6,8 +6,8 @@ what each step does, and every command the project ships.
 ## Install
 
 Requirements: [uv](https://docs.astral.sh/uv/) (it provides Python itself: 3.11.5 or newer, and
-for a clone's locked environment 3.11.5 to 3.14, the newest series its wheels cover) and
-[Ollama](https://ollama.com), installed and running — Ollama runs the embeddings in both modes
+for a clone's locked environment 3.11.5 to 3.14, the newest series its wheels cover; the web chat
+runs on 3.11.5 to 3.13) and [Ollama](https://ollama.com), installed and running — Ollama runs the embeddings in both modes
 and, in the default configuration, the answering model too. No account and no API key: see
 [Fully local, no account](configuration.md#fully-local-no-account).
 
@@ -20,15 +20,17 @@ ayl --version                            # ayl 0.5.2
 `uv tool install` puts `ayl` (and the two older names, `ask-library` and `ayl-add`) in uv's tool
 directory, in an environment of its own; `uv tool update-shell` adds that directory to your
 shell's `PATH` when it is not there yet. To move to a later release, run the same install with
-its tag and `--force`. The web chat is the `ui` extra, added by installing again with it:
+its tag and `--force`. The web chat is the `ui` extra, added by installing again with it, on
+Python 3.13, because Chainlit, which it is built on, does not run on 3.14:
 
 ```bash
-uv tool install --force 'ask-your-library[ui] @ git+https://github.com/ievgen-borysenko/ask-your-library@v0.5.2'
+uv tool install --force --python 3.13 'ask-your-library[ui] @ git+https://github.com/ievgen-borysenko/ask-your-library@v0.5.2'
 ```
 
-`ayl ui` without the extra says exactly this line. **From a clone** — for the demo library, the
-evals, the tests or a change of your own — every `ayl` command on this page is typed after
-`uv run`, and the web chat's extra is `uv run --extra ui`:
+`ayl ui` without the extra, or on a Python the web chat does not run on, prints the line to type.
+**From a clone** — for the demo library, the evals, the tests or a change of your own — every
+`ayl` command on this page is typed after `uv run`, and the web chat's extra is
+`uv run --extra ui`:
 
 ```bash
 git clone https://github.com/ievgen-borysenko/ask-your-library.git && cd ask-your-library
@@ -38,7 +40,8 @@ uv run ayl init --dry-run
 
 `uv sync` builds on the first interpreter uv finds that meets `requires-python`. Where that one is
 newer than 3.14 (Homebrew's 3.15, say), the locked wheels do not cover it and `uv sync` turns into
-source builds that need a Rust toolchain: run `UV_PYTHON=3.14 uv sync` instead.
+source builds that need a Rust toolchain; on 3.14 everything but the web chat runs, and `ayl ui`
+refuses to start. `uv sync --python 3.13` builds an environment that runs all of it.
 
 ## The first run: `ayl init`
 
@@ -159,14 +162,14 @@ bash scripts/install-mac.sh              # mostly download time
 [`scripts/install-mac.sh`](../scripts/install-mac.sh) installs `uv` and Ollama through Homebrew
 (whose own install command it prints and never runs for you), starts Ollama for this session
 only (`brew services run`, which registers no login item — the one-liner that makes it permanent
-is printed at the end), pulls the two models, syncs the locked environment on Python 3.11.5 to 3.14
-(an interpreter uv already has in that range, else 3.14, which uv installs), writes the fully local
+is printed at the end), pulls the two models, syncs the locked environment on Python 3.11.5 to 3.13
+(an interpreter uv already has in that range, else 3.13, which uv installs), writes the fully local
 `.env`, hands the demo library to `ayl init` (which asks its one question), and finishes on the
 preflight the CLI runs before every question. An exported `UV_PYTHON` decides instead of that
 range, but a uv pin does not: with a `.python-version` in the clone or uv's global one (both
 written by `uv python pin`), the first `uv run` after the sync rebuilds the environment on the
-pinned interpreter, which for a pin to 3.15 is one the locked wheels do not cover. Remove the pin
-before running the script, or export `UV_PYTHON=3.14` and keep it exported (in your shell profile,
+pinned interpreter, which for a pin to 3.14 is one the web chat does not run on. Remove the pin
+before running the script, or export `UV_PYTHON=3.13` and keep it exported (in your shell profile,
 say): a later `uv run` without it rebuilds the environment on the pinned interpreter again.
 `install-mac.sh` also takes `--no-demo`,
 `--hosted` (the OpenRouter answering model, which needs a key you set yourself), `--yes` (build
