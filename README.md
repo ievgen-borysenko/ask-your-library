@@ -141,7 +141,7 @@ uv run ayl init
 uv run ayl add ~/books
 uv run ayl ask "How many books do I have?"
 uv run ayl ask "..."
-uv run --extra ui ayl ui                 # the web chat, with the extra
+uv run --python 3.13 --extra ui ayl ui   # the web chat, with the extra; it does not run on 3.14
 ```
 
 On a Mac, `bash scripts/install-mac.sh` (with `--dry-run` to read it first) does the installs too:

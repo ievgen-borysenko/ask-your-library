@@ -29,8 +29,8 @@ uv tool install --force --python 3.13 'ask-your-library[ui] @ git+https://github
 
 `ayl ui` without the extra, or on a Python the web chat does not run on, prints the line to type.
 **From a clone** — for the demo library, the evals, the tests or a change of your own — every
-`ayl` command on this page is typed after `uv run`, and the web chat's extra is
-`uv run --extra ui`:
+`ayl` command on this page is typed after `uv run`, and the web chat is
+`uv run --python 3.13 --extra ui ayl ui`:
 
 ```bash
 git clone https://github.com/ievgen-borysenko/ask-your-library.git && cd ask-your-library
@@ -182,7 +182,7 @@ like credentials shown as `<set, N chars>`. It never runs `sudo`. What reaches t
 
 Every command below reads your index; put `LIBRARY_DB_PATH=~/AskYourLibrary/demo/index` in front
 of one to aim it at the demo library instead. Installed as a tool, type them as shown; from a
-clone, after `uv run` (`uv run --extra ui ayl ui` for the web chat).
+clone, after `uv run` (`uv run --python 3.13 --extra ui ayl ui` for the web chat).
 
 ```bash
 ayl ask "Which book in my library is about a shipwreck?"

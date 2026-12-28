@@ -74,11 +74,12 @@ def ui_extra(version: str) -> str:
 
     A tool install is re-installed with the extra: uv takes a git source with
     an extra in the PEP 508 form `name[extra] @ git+URL@tag`. `version` is
-    the installed one, so the line names the release already installed. It
-    names the newest Python the web chat runs on as well: a forced re-install
-    picks its interpreter afresh, and uv's own choice may be a newer one."""
+    the installed one, so the line names the release already installed. Both
+    forms name the newest Python the web chat runs on: left to itself uv may
+    pick a newer one, and `--python` outranks an exported UV_PYTHON."""
     if from_clone():
-        return "`uv run --extra ui ayl ui`, or `uv sync --extra ui` once"
+        python = f"--python {newest_ui_python()}"
+        return f"`uv run {python} --extra ui ayl ui`, or `uv sync {python} --extra ui` once"
     tag = f"@v{version}" if version and version != "unknown" else ""
     return (f"`uv tool install --force --python {newest_ui_python()} "
             f"'ask-your-library[ui] @ git+{REPO_URL}{tag}'`")
@@ -87,12 +88,3 @@ def ui_extra(version: str) -> str:
 def newest_ui_python() -> str:
     """The last series of `UI_PYTHON`, as `--python` takes it."""
     return "{}.{}".format(*UI_PYTHON[1])
-
-
-def ui_on_python(version: str) -> str:
-    """How to get the web chat on a Python it runs on, in backticks.
-    `--python` outranks an exported UV_PYTHON, and uv installs a series it
-    does not have."""
-    if from_clone():
-        return f"`uv run --python {newest_ui_python()} --extra ui ayl ui`"
-    return ui_extra(version)

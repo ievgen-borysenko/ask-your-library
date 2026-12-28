@@ -361,7 +361,7 @@ def check_python() -> None:
         f"the web chat does not run on Python {'.'.join(map(str, sys.version_info[:3]))}: "
         f"it needs {first} to {last}, and {last} is the newest that Chainlit, which it is built "
         f"on, supports. The other `ayl` commands are not affected. To run it on {last}: "
-        f"{hints.ui_on_python(hints.installed_version())}")
+        f"{hints.ui_extra(hints.installed_version())}")
 
 
 def chainlit_command() -> list[str]:
