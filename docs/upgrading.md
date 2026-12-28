@@ -563,8 +563,8 @@ uv run ayl restore ~/ayl-backups/20260917-051244           # no index there yet
 uv run ayl restore ~/ayl-backups/20260917-051244 --force   # over an index
 ```
 
-The backup is verified against its manifest first, every time. Three things are refused, and
-`--force` overrides exactly one of them:
+The backup is verified against its manifest first, every time. Besides a place inside a git
+repository ([above](#from-05x-to-060)), three things are refused, and `--force` overrides exactly one of them:
 
 - a backup that no longer matches its manifest — **nothing is touched**, and no flag makes
   overwriting a working index with a corrupt copy safe;

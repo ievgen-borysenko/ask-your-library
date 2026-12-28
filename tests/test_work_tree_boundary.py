@@ -15,6 +15,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -378,9 +379,12 @@ def test_a_printed_move_into_a_checkout_sends_the_reader_out_of_it_first(reader,
     reader.unset("AYL_CHAINLIT_DIR")                    # set, that notice is never printed
     reader.set(config, "AYL_HOME", at / "state")
     for text in notices():
-        assert "AYL_HOME is not outside every git repository either: set it to a folder" in text
+        assert "The new place is inside a git repository too: set AYL_HOME to a folder" in text
     reader.set(config, "AYL_HOME", reader.out)
-    assert not any("AYL_HOME is not outside" in text for text in notices())
+    assert not any("The new place is" in text for text in notices())
+    reader.out.mkdir()
+    (reader.out / "index").symlink_to(at)               # that folder alone
+    assert "The new place is" in notices()[0]
 
 
 @pytest.mark.parametrize("dry", [["--dry-run"], []], ids=["dry run", "real run"])
@@ -407,7 +411,12 @@ def test_ayl_init_refuses_the_index_and_never_opens_it(clause, dry, reader, mach
     (machine.clone / ".git").mkdir()
     reader.index(old if clause == 2 else machine.clone / "index", clause)
     assert init("--no-demo", *dry) == preflight.EXIT_NOT_READY
-    assert len(boundary_lines(capsys.readouterr().err)) == 1
+    captured = capsys.readouterr()
+    assert len(boundary_lines(captured.err)) == 1
+    if not dry:                                         # no command that would be refused next
+        steps = captured.out.split("Next steps:")[1]
+        assert "move your index out" in steps and "LIBRARY_DB_PATH line" in steps
+        assert not any(verb in steps for verb in ("ayl add", "ayl ask", "ayl ui"))
 
 
 def test_ayl_init_reads_an_old_index_again_with_the_override(reader, machine,  # noqa: F811
@@ -436,8 +445,18 @@ def test_a_demo_stage_is_refused_only_over_an_index_it_opens(reader, tmp_path):
     reader.index(checkout(tmp_path)[1] / "index", 1)
     demo.main(["--stage", "prepare-canaries", "--cache-dir", str(reader.out)])
     assert len(list((reader.out / "prepared").iterdir())) == 2
-    with pytest.raises(SystemExit, match=INSIDE):
-        demo.main(["--stage", "stamp-meta", "--cache-dir", str(reader.out)])
+    for stage in ("all", "ingest", "cards", "stamp-meta"):
+        with pytest.raises(SystemExit, match=INSIDE):
+            demo.main(["--stage", stage, "--cache-dir", str(reader.out)])
+
+
+def test_the_shelf_script_refuses_the_local_cards_in_one_line(tmp_path):
+    script = Path(shelf.__file__)
+    done = subprocess.run([sys.executable, str(script), "--stage", "restamp-cards"], text=True,
+                          capture_output=True, env={**os.environ, OVERRIDE: "1",
+                                                    "AYL_HOME": str(checkout(tmp_path)[1])})
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    assert f"AYL_HOME puts the local cards {INSIDE}" in done.stderr and MARK not in done.stderr
 
 
 # --- the chat database, a restore ----------------------------------------------------

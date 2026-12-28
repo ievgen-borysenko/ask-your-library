@@ -54,7 +54,8 @@ KINDS = {
                            "repository (docs/upgrading.md says how to move an index)"),
     "scratch": ("the scratchpads", "set ASK_SCRATCH_DIR to a folder outside any repository"),
     "chat": ("the chat database", "set AYL_CHAINLIT_DIR to a folder (or --chat-db to a file) "
-                                  "outside any repository"),
+                                  "outside any repository (docs/upgrading.md says how to move "
+                                  "the history)"),
     "backup": ("the backup", "name a backup directory outside any repository"),
     "demo": ("the demo library", _MOVE_HOME),
     "cards": ("the local cards", _MOVE_HOME),
@@ -110,15 +111,15 @@ def private_dir(*parts: str) -> Path:
 _announced: set[str] = set()        # the kinds whose override line this process has printed
 
 
-def home_first(place: Path) -> str:
-    """What a printed move says before its commands when `place`, the `AYL_HOME`
-    they move to, is itself inside a git work tree, else nothing."""
+def home_first(*places: Path) -> str:
+    """What a printed move says before its commands when one of `places`,
+    where they move to, is itself inside a git work tree, else nothing."""
     try:
-        if git_work_tree_of(place) is None:
+        if not any(git_work_tree_of(place) for place in places):
             return ""
     except (OSError, RuntimeError):
         pass
-    return ("AYL_HOME is not outside every git repository either: set it to a folder that is, "
+    return ("The new place is inside a git repository too: set AYL_HOME to a folder outside any, "
             "then run this again for the paths to move to. ")
 
 

@@ -253,7 +253,7 @@ def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
     return (f"note: reading the index at {choice.path}, the old default. The default is now "
             f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
             f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. "
-            f"{home_first(base)}To move it: `AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
+            f"{home_first(base / 'index', base / 'ui' / '.chainlit')}To move it: `AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
             f"--chat-db {chat}`, then move "
             f"{LEGACY_DB_PATH} out of this directory, and the checkout's .chainlit/chat.db "

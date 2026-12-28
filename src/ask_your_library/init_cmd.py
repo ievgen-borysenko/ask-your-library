@@ -887,7 +887,7 @@ def _run(args) -> int:
     say("")
     for line in leftover:
         say(f"Left to you: {line}.")
-    next_steps(demo_index, llm, reader_index)
+    next_steps(demo_index, llm, reader_index, bool(index_refused))
     return 2 if demo_blocked else final_status(refused, known, status, demo_index, llm, embed)
 
 
@@ -935,12 +935,19 @@ def final_status(refused: list[str], known: int, doctor: int | None,
     return doctor
 
 
-def next_steps(demo_index: Path | None, llm: str, reader_index: Path) -> None:
+def next_steps(demo_index: Path | None, llm: str, reader_index: Path, refused: bool) -> None:
     """The commands to type next. The first question is a catalogue one (#137):
     code answers it from the index tables after one planning call, in seconds
     (docs/cost.md), so the first thing a reader runs shows the index answering
     before a research question has them wait minutes on the local model."""
     say("Next steps:")
+    if refused:         # `ayl add`, `ayl ask` and `ayl ui` would each be refused over it
+        say("  move your index out of the git repository first (step 5). A LIBRARY_DB_PATH line in")
+        say("  your .env that names the old place has to go, or name the new one. Then run")
+        say(f"  {command('ayl init')} again.")
+        if demo_index is not None:
+            say(f"  LIBRARY_DB_PATH={quoted(demo_index)} {command('ayl ask')} \"{FIRST_QUESTION}\"")
+        return
     say(f"  {command('ayl add ~/books')}")
     say(f"      index your own .txt / .md / .epub / .pdf books into {reader_index}, then ask")
     say("      a catalogue question first, then a research one:")
