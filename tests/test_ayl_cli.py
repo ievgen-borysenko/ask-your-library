@@ -588,6 +588,7 @@ def supported_python(monkeypatch):
     """`ayl ui` as on a Python the web chat runs on, whichever runs the suite
     (the refusal is pinned in tests/test_ui_launcher.py)."""
     monkeypatch.setattr(hints, "UI_PYTHON", ((3, 11), sys.version_info[:2]))
+    monkeypatch.setattr(launcher, "find_spec", lambda name: name)      # with the ui extra
 
 
 def test_ui_runs_chainlit_against_the_packaged_app_on_loopback(monkeypatch, tmp_path):
@@ -600,7 +601,7 @@ def test_ui_runs_chainlit_against_the_packaged_app_on_loopback(monkeypatch, tmp_
 
     assert ayl.main(["ui", "-w", "--port", "8123"]) == 0
     command, environment = seen[0]
-    assert command == [launcher.chainlit_command(), "run", str(launcher.APP),
+    assert command == [*launcher.chainlit_command(), "run", str(launcher.APP),
                        "--host", "127.0.0.1", "--port", "8123", "-w"]
     assert environment["CHAINLIT_APP_ROOT"] == str((tmp_path / "root").resolve())
 
@@ -624,6 +625,20 @@ def test_ui_writes_the_projects_config_into_the_app_root_before_starting(monkeyp
     assert config["features"]["mcp"]["enabled"] is False
     assert config["project"]["allow_origins"] == ["http://localhost:8123",
                                                   "http://127.0.0.1:8123"]
+
+
+def test_ui_on_an_unsupported_python_is_refused_before_the_app_root_is_touched(monkeypatch,
+                                                                               tmp_path):
+    """Preparing first rewrote the configuration, or failed on it, instead."""
+    config = tmp_path / "root" / ".chainlit" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("as it was")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(config.parent))
+    monkeypatch.setattr(hints, "UI_PYTHON", ((3, 0), (3, sys.version_info[1] - 1)))
+    with pytest.raises(SystemExit, match="does not run on Python"):
+        ayl.main(["ui"])
+    assert config.read_text() == "as it was"
+    assert set((tmp_path / "root").rglob("*")) == {config.parent, config}
 
 
 def test_ui_without_chainlit_names_the_extra(monkeypatch, tmp_path, capsys):
