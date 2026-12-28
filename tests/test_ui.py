@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 import requests
-from conftest import REPO, fresh_output as _out, run_fresh as _run
+from conftest import REPO, SCRUBBED, fresh_output as _out, run_fresh as _run
 from packaging.specifiers import SpecifierSet
 
 pytest.importorskip("chainlit")
@@ -1307,20 +1307,25 @@ def test_the_page_the_server_answers_with_comes_with_its_script(tmp_path):
             [sys.executable, "-c", "from ask_your_library.ui import launcher\n"
              f"raise SystemExit(launcher.run('127.0.0.1', {port}, ['--headless']))"],
             cwd=tmp_path, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-            env={**os.environ, "AYL_ALLOW_DEFAULT_LOGIN": "1", "AYL_ALLOW_START_WITHOUT_KEY": "1",
-                 "AYL_CHAINLIT_DIR": str(tmp_path / "root" / ".chainlit")})
+            env={**{name: value for name, value in os.environ.items()
+                    if name not in SCRUBBED and not name.startswith("CHAINLIT_")},
+                 "AYL_HOME": str(tmp_path / "home"), "LLM_BACKEND": "ollama",
+                 "AYL_CHAINLIT_DIR": str(tmp_path / "root" / ".chainlit"),
+                 "CHAINLIT_USERNAME": "test", "CHAINLIT_PASSWORD": "test-password"})
+    browser = requests.Session()
+    browser.trust_env = False                    # loopback, whatever proxy the shell names
     try:
         deadline, page = time.monotonic() + 120, ""
         while not page and server.poll() is None and time.monotonic() < deadline:
             time.sleep(0.5)
             with contextlib.suppress(OSError):
-                page = requests.get(f"http://127.0.0.1:{port}/", timeout=5).text
+                page = browser.get(f"http://127.0.0.1:{port}/", timeout=5).text
         if sys.version_info[:2] > hints.UI_PYTHON[1]:
             assert server.wait(timeout=30) == 1 and "does not run on Python" in log.read_text()
             return
         assert page, log.read_text()
         script = re.search(r'src="(/assets/[^"]+\.js)"', page)[1]
-        assert requests.get(f"http://127.0.0.1:{port}{script}", timeout=30).status_code == 200
+        assert browser.get(f"http://127.0.0.1:{port}{script}", timeout=30).status_code == 200
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(server.pid, signal.SIGTERM)
