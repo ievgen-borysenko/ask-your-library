@@ -239,6 +239,8 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     before it propagates. A partial backup is worse than none: it is a
     directory named like a backup, with no manifest to say what it is missing,
     sitting where somebody will one day reach for it."""
+    if now is not None and (now in ("", "..") or Path(now).name != now):
+        raise ValueError("`now` must be one folder name, without a separator")
     db_path = Path(db_path)
     if not db_path.exists():
         raise BackupError(f"no index at {db_path} — nothing to back up")
@@ -247,8 +249,8 @@ def backup(db_path: Path, dest: Path, chat_db: Path | None = None,
     # database is only read, and is not judged.
     refuse_in_work_tree(db_path, "index", "the index path given")
     dest = Path(dest)
-    # The folder the copy goes into, not only the one named: `now` may hold a
-    # path of its own, and a checkout can sit between the two.
+    # The folder the copy goes into, not only the one named: that name can
+    # already be a checkout, or a link into one.
     target = dest / (now or time.strftime("%Y%m%d-%H%M%S"))
     refuse_in_work_tree(target, "backup", "the backup directory given")
     # A destination inside the index is a copy of a directory into itself:

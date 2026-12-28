@@ -325,8 +325,15 @@ def test_backup_judges_the_index_it_is_given(reader, tmp_path, no_index_opened):
 def test_backup_judges_the_folder_it_writes_not_only_the_one_named(reader, tmp_path):
     tree, _ = checkout(tmp_path / "archive")
     with pytest.raises(home.WorkTreeRefusal, match="the backup directory given"):
-        backup(reader.lib.db, tmp_path / "archive", now=f"{tree.name}/12-28")
+        backup(reader.lib.db, tmp_path / "archive", now=tree.name)
     assert files(tree) == ["sub"]
+
+
+@pytest.mark.parametrize("now", ["", ".", "..", "a/b", "../a", "a/"])
+def test_a_backup_s_own_folder_is_one_name(now, reader, tmp_path):
+    with pytest.raises(ValueError, match="one folder name"):
+        backup(reader.lib.db, tmp_path / "copies", now=now)
+    assert not (tmp_path / "copies").exists()
 
 
 @pytest.mark.parametrize("inside", ["the working directory", "the home folder", "neither"])
