@@ -76,10 +76,11 @@ def ui_extra(version: str) -> str:
     an extra in the PEP 508 form `name[extra] @ git+URL@tag`. `version` is
     the installed one, so the line names the release already installed. Both
     forms name the newest Python the web chat runs on: left to itself uv may
-    pick a newer one, and `--python` outranks an exported UV_PYTHON."""
+    pick a newer one, and `--python` outranks an exported UV_PYTHON. In a clone
+    that holds for the launch only, not for a `uv sync` before it: the next
+    `uv run` rebuilds the environment on the exported one."""
     if from_clone():
-        python = f"--python {newest_ui_python()}"
-        return f"`uv run {python} --extra ui ayl ui`, or `uv sync {python} --extra ui` once"
+        return f"`uv run --python {newest_ui_python()} --extra ui ayl ui`"
     tag = f"@v{version}" if version and version != "unknown" else ""
     return (f"`uv tool install --force --python {newest_ui_python()} "
             f"'ask-your-library[ui] @ git+{REPO_URL}{tag}'`")

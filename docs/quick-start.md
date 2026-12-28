@@ -41,7 +41,8 @@ uv run ayl init --dry-run
 `uv sync` builds on the first interpreter uv finds that meets `requires-python`. Where that one is
 newer than 3.14 (Homebrew's 3.15, say), the locked wheels do not cover it and `uv sync` turns into
 source builds that need a Rust toolchain; on 3.14 everything but the web chat runs, and `ayl ui`
-refuses to start. `uv sync --python 3.13` builds an environment that runs all of it.
+refuses to start. `uv sync --python 3.13` builds on a series the wheels cover; the web chat's
+command above names 3.13 itself, so it runs whichever one was synced.
 
 ## The first run: `ayl init`
 

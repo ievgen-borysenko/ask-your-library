@@ -645,15 +645,20 @@ def test_ui_on_an_unsupported_python_is_refused_before_the_app_root_is_touched(m
     assert set((tmp_path / "root").rglob("*")) == {config.parent, config}
 
 
+def without_chainlit(monkeypatch):
+    monkeypatch.setattr(launcher, "find_spec", lambda name: None)
+    monkeypatch.setattr(launcher.subprocess, "call",
+                        lambda *a, **k: pytest.fail("a server was started without Chainlit"))
+
+
 def test_ui_without_chainlit_names_the_extra(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "root" / ".chainlit"))
-
-    def missing(command, env=None):
-        raise FileNotFoundError(command[0])
-    monkeypatch.setattr(launcher.subprocess, "call", missing)
+    without_chainlit(monkeypatch)
 
     assert ayl.main(["ui"]) == 1
-    assert "--extra ui" in capsys.readouterr().err
+    # one command, and no `uv sync`: an exported UV_PYTHON undoes that one
+    assert (f"extra — `uv run --python {hints.newest_ui_python()} --extra ui ayl ui`.\n"
+            in capsys.readouterr().err)
 
 
 def test_ui_without_chainlit_in_a_tool_install_names_the_reinstall(monkeypatch, tmp_path,
@@ -665,10 +670,7 @@ def test_ui_without_chainlit_in_a_tool_install_names_the_reinstall(monkeypatch, 
     monkeypatch.setattr(paths, "REPO_ROOT", "")
     monkeypatch.setattr(cli, "package_version", lambda: "0.5.0")
     monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "root" / ".chainlit"))
-
-    def missing(command, env=None):
-        raise FileNotFoundError(command[0])
-    monkeypatch.setattr(launcher.subprocess, "call", missing)
+    without_chainlit(monkeypatch)
 
     assert ayl.main(["ui"]) == 1
     err = capsys.readouterr().err
