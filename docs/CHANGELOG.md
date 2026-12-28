@@ -16,6 +16,19 @@
   link whose target does not exist is refused instead of being staged beside the link. **A 0.5.x
   setup with one of these places inside a repository stops at its first command**:
   [upgrading](upgrading.md#from-05x-to-060) has the move.
+- **The locked PDF library is updated for its advisories.** `uv.lock` moves pypdf 6.21.4 to 7.4.2,
+  past the 20 that pypdf has published against 6.21.4 (GHSA-vxwm-8m4v-3m2w, the memory a crafted font
+  map takes, is the one the scanner reports), and `pyproject.toml` now asks for `pypdf>=7.4.2,<8`.
+  It places spaces and line breaks differently, so a PDF read again by `ayl add` can get slightly
+  different text; an index already built is read as it is and needs no rebuild.
+- **The locked LangGraph SDK and LangSmith client no longer bring in `orjson`.** Every released
+  `orjson` that langgraph-sdk accepts, 3.13.0 included, carries open advisories with no fixed
+  version (PYSEC-2026-4403, PYSEC-2026-4404, PYSEC-2026-4405, PYSEC-2026-4406: two heap overflows
+  in `dumps`, a key mix-up and a use-after-free in `loads`). `uv.lock` moves langgraph-sdk 0.4.8 to
+  0.4.17 and langsmith 0.14.17 to 0.16.12, releases that require `meteorjson` instead (the SDK since
+  0.4.16, langsmith since 0.16.11): a fork, locked at 3.13.0, that addresses the four and that its
+  maintainers support until 2027-05-31. Only a run with LangSmith tracing on, which is off by
+  default, serializes through it. No constraint in `pyproject.toml` changes.
 - **The locked OpenTelemetry packages are updated for an advisory.** `uv.lock` moves
   opentelemetry-api 1.45.1 to 1.45.2 (GHSA-mf5v-w3w3-f6cg), with opentelemetry-sdk 1.45.2 and the
   0.66b2 instrumentation, semantic-conventions and util-http packages that pin it. They come in

@@ -63,14 +63,15 @@ class Outline:
 
 
 def make_pdf(path, pages, *, info=None, outline=None, encrypt=False, compress=False,
-             form=None, xmp=None, outline_first=None, cmaps=None, fonts_per_page=False):
+             form=None, xmp=None, outline_first=None, cmaps=None, fonts_per_page=False, dests=None):
     """A minimal PDF 1.4 at `path`. `pages` holds, per page, a list of lines or
     the raw bytes of its content stream; `form` (bytes) is a form XObject every
     page can draw as `/X1 Do`; `outline_first` replaces the outline root's
     `/First` with raw bytes. `cmaps` maps more font names to `/ToUnicode`
     CMaps (Helvetica with that map, one CMap stream each); with
     `fonts_per_page`, every page gets font dictionaries of its own. `compress`
-    is a number of `/FlateDecode` filters a content stream chains (True is one)."""
+    is a number of `/FlateDecode` filters a content stream chains (True is one).
+    `dests` is (nodes, names): named-destination nodes that share one array."""
     path.parent.mkdir(parents=True, exist_ok=True)
     objects: list[bytes | None] = [None, None]        # 1: catalog, 2: page tree
 
@@ -146,6 +147,11 @@ def make_pdf(path, pages, *, info=None, outline=None, encrypt=False, compress=Fa
             objects[root - 1] = b"<< /Type /Outlines /First %d 0 R /Last %d 0 R /Count %d >>" % (
                 ids[0], ids[-1], len(ids))
         catalog += b" /Outlines %d 0 R" % root
+    if dests:
+        names = add(b"[%s]" % b"".join(b"(%d) [%d 0 R /Fit] " % (i, page_ids[0])
+                                       for i in range(dests[1])))
+        catalog += b" /Names << /Dests << /Kids [%s] >> >>" % b" ".join(
+            b"%d 0 R" % add(b"<< /Names %d 0 R >>" % names) for _ in range(dests[0]))
     if xmp is not None:
         catalog += b" /Metadata %d 0 R" % add(
             b"<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n" % len(xmp)
@@ -720,6 +726,20 @@ def test_the_form_field_walk_is_capped_as_the_outline_is():
     assert pdf.CONFIGURATION["form_fields_maximum_depth"] == pdf.MAX_OUTLINE_DEPTH
 
 
+def test_the_named_destinations_read_with_the_outline_are_capped(tmp_path, monkeypatch):
+    """The names are counted as well as the nodes (two here); past the cap the
+    book is read by its pages, under the note any other cap gives."""
+    path = make_pdf(tmp_path / "b.pdf", five_pages(), dests=(1, 1),
+                    outline=[Outline("One", 0), Outline("Two", 1)])
+    assert pdf.CONFIGURATION["named_destinations_maximum_entries"] == 100_000
+    assert titles(pdf.read_in_process(path)) == ["One", "Two"]
+    monkeypatch.setitem(pdf.CONFIGURATION, "named_destinations_maximum_entries", 2)
+    book = pdf.read_in_process(path)
+    assert titles(book)[:2] == ["Page 1", "Page 2"]
+    assert book.notes == ["its outline could not be read (LimitReachedError); its pages are "
+                          "the sections instead"]
+
+
 def test_the_form_draws_on_a_page_are_capped(tmp_path, monkeypatch):
     """Past MAX_FORM_DRAWS the library skips the rest of a page's forms."""
     monkeypatch.setitem(pdf.CONFIGURATION, "xform_maximum_invocations_per_extraction", 3)
@@ -868,6 +888,22 @@ def test_the_differences_array_is_refused_by_the_array_cap(tmp_path, monkeypatch
     seconds, peak = child_peak(lambda: reason.append(child_refused(path)))
     assert reason == ["could not be read (LimitReachedError)"]
     assert seconds < 10 and peak < 16 * 1024 * 1024, (seconds, peak)
+
+
+def test_a_crafted_font_map_is_refused_before_its_memory_is_spent(tmp_path, monkeypatch):
+    """17 KB that inflate to 16 MB of `<]`: over 1 GiB on pypdf 7.2.0."""
+    monkeypatch.setattr(pdf, "MAX_CHILD_RSS_BYTES", 256 * 1024 * 1024)
+    path = make_pdf(tmp_path / "b.pdf", [b"BT /F2 11 Tf 72 300 Td (x) Tj ET"], compress=True,
+                    cmaps={"F2": b"beginbfrange\n" + b"<]" * 8_000_000})
+    assert child_refused(path) == "could not be read (LimitReachedError)"
+
+
+def test_names_shared_by_many_nodes_are_read_once(tmp_path, monkeypatch):
+    """pypdf 7.2.0 read the array for every node, past the 60 s deadline."""
+    monkeypatch.setattr(pdf, "MAX_SECONDS_PER_FILE", 20)
+    path = make_pdf(tmp_path / "b.pdf", five_pages(), dests=(800, 49_000),
+                    outline=[Outline("One", 0), Outline("Two", 1)])
+    assert titles(pdf.read_pdf(path)) == ["One", "Two"]
 
 
 def test_many_wide_fonts_are_bounded_by_the_child_s_memory(tmp_path, monkeypatch):
@@ -1164,7 +1200,8 @@ def test_every_bound_of_the_library_reader_s_constructor_is_set(tmp_path, monkey
     (a keyword-only bound, or an ordinary one with a default like `password`)."""
     import inspect
     bounds = set(inspect.signature(pypdf.PdfReader).parameters) - {"self", "stream", "strict", "password"}
-    assert bounds == {"root_object_recovery_limit", "xref_stream_maximum_entries"}
+    assert bounds == {"root_object_recovery_limit", "xref_stream_maximum_entries",
+                      "xref_rebuild_maximum_entries"}
     seen = {}
     real = pdf.reader_class
 
@@ -1178,7 +1215,8 @@ def test_every_bound_of_the_library_reader_s_constructor_is_set(tmp_path, monkey
     monkeypatch.setattr(pdf, "reader_class", capturing)
     assert len(pdf.read_in_process(make_pdf(tmp_path / "b.pdf", five_pages())).sections) == 5
     assert seen == {"strict": False, "root_object_recovery_limit": pdf.MAX_ROOT_RECOVERY,
-                    "xref_stream_maximum_entries": pdf.MAX_XREF_STREAM_ENTRIES}
+                    "xref_stream_maximum_entries": pdf.MAX_XREF_STREAM_ENTRIES,
+                    "xref_rebuild_maximum_entries": pdf.MAX_XREF_STREAM_ENTRIES}
     assert pdf.MAX_XREF_STREAM_ENTRIES == 2_000_000
 
 
