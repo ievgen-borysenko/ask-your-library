@@ -942,8 +942,8 @@ def next_steps(demo_index: Path | None, llm: str, reader_index: Path, refused: b
     before a research question has them wait minutes on the local model."""
     say("Next steps:")
     if refused:         # `ayl add`, `ayl ask` and `ayl ui` would each be refused over it
-        say("  move your index out of the git repository first (step 5). A LIBRARY_DB_PATH line in")
-        say("  your .env that names the old place has to go, or name the new one. Then run")
+        say("  move your index out of the git repository first (step 5). Wherever LIBRARY_DB_PATH")
+        say("  is set to the old place, delete that line or name the new one. Then run")
         say(f"  {command('ayl init')} again.")
         if demo_index is not None:
             say(f"  LIBRARY_DB_PATH={quoted(demo_index)} {command('ayl ask')} \"{FIRST_QUESTION}\"")

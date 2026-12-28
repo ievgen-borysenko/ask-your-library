@@ -1746,8 +1746,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    from ask_your_library.home import WorkTreeRefusal
     try:
         main()
-    except WorkTreeRefusal as refusal:          # the local cards' folder: one line
+    except RuntimeError as refusal:             # of the local cards' folder or a file in it
         sys.exit(str(refusal))

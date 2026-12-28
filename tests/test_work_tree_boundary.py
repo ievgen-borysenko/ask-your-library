@@ -383,8 +383,10 @@ def test_a_printed_move_into_a_checkout_sends_the_reader_out_of_it_first(reader,
     reader.set(config, "AYL_HOME", reader.out)
     assert not any("The new place is" in text for text in notices())
     reader.out.mkdir()
-    (reader.out / "index").symlink_to(at)               # that folder alone
-    assert "The new place is" in notices()[0]
+    for folder in ("index", "ui"):                      # that folder alone
+        (reader.out / folder).symlink_to(at)
+        assert "The new place is" in notices()[0]
+        (reader.out / folder).unlink()
 
 
 @pytest.mark.parametrize("dry", [["--dry-run"], []], ids=["dry run", "real run"])
@@ -415,7 +417,7 @@ def test_ayl_init_refuses_the_index_and_never_opens_it(clause, dry, reader, mach
     assert len(boundary_lines(captured.err)) == 1
     if not dry:                                         # no command that would be refused next
         steps = captured.out.split("Next steps:")[1]
-        assert "move your index out" in steps and "LIBRARY_DB_PATH line" in steps
+        assert "move your index out" in steps and "Wherever LIBRARY_DB_PATH" in steps
         assert not any(verb in steps for verb in ("ayl add", "ayl ask", "ayl ui"))
 
 
@@ -451,12 +453,23 @@ def test_a_demo_stage_is_refused_only_over_an_index_it_opens(reader, tmp_path):
 
 
 def test_the_shelf_script_refuses_the_local_cards_in_one_line(tmp_path):
-    script = Path(shelf.__file__)
-    done = subprocess.run([sys.executable, str(script), "--stage", "restamp-cards"], text=True,
-                          capture_output=True, env={**os.environ, OVERRIDE: "1",
-                                                    "AYL_HOME": str(checkout(tmp_path)[1])})
-    assert done.returncode == 1 and "Traceback" not in done.stderr
+    """The folder, and one card in it that is a link; a stage that needs no
+    configuration still reads none."""
+    def run(*args, **env):
+        return subprocess.run([sys.executable, shelf.__file__, *args], capture_output=True,
+                              text=True, env={**os.environ, OVERRIDE: "1", **env})
+    restamp = ("--stage", "restamp-cards", "--work", "sre-book")
+    tree, at = checkout(tmp_path)
+    done = run(*restamp, AYL_HOME=str(at))
+    assert done.returncode == 1 and len(done.stderr.splitlines()) == 1
     assert f"AYL_HOME puts the local cards {INSIDE}" in done.stderr and MARK not in done.stderr
+    cards = tmp_path / "home" / "cards" / "tech"
+    cards.mkdir(parents=True)
+    (cards / "sre-book.md").symlink_to(write(tree, "card.md", "---\nid: sre-book\n---\n"))
+    done = run(*restamp, AYL_HOME=str(tmp_path / "home"))
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    assert "is a symlink" in done.stderr
+    assert run("--help", LLM_BACKEND="bogus").returncode == 0
 
 
 # --- the chat database, a restore ----------------------------------------------------
