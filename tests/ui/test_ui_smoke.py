@@ -523,6 +523,8 @@ def walk_through_the_release_check(page, chainlit_server) -> None:
     expect(body(page)).to_contain_text(CATALOGUE_QUESTION, timeout=RENDER_MS)
     expect(body(page)).to_contain_text("Ishmael narrates Moby Dick", timeout=RENDER_MS)
     expect(body(page)).to_contain_text("5 books in your library", timeout=RENDER_MS)
+    step(page, "planned the search").first.click(timeout=RENDER_MS)   # a restored step is drawn closed
+    expect(body(page)).to_contain_text("mode: answer", timeout=RENDER_MS)
     assert page.url == thread_url, f"the reload left the thread: {page.url}"
 
     # --- a clarify nobody answers: the ask-back names its candidates, the run
@@ -557,3 +559,5 @@ def walk_through_the_release_check(page, chainlit_server) -> None:
     expect(page.locator(COMPOSER)).to_be_editable(timeout=RENDER_MS)
     page.fill(COMPOSER, "and who wrote it?")
     expect(page.locator(COMPOSER)).to_have_value("and who wrote it?", timeout=RENDER_MS)
+    # A save SQLite refused is a line in this log and nothing on the page.
+    assert "database is locked" not in chainlit_server.log()
