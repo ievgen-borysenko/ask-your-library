@@ -9,13 +9,13 @@
   index (`LIBRARY_DB_PATH`, the old `data/lancedb`, `AYL_HOME`, `--db`), the scratchpads, the web
   chat's database, the directory of a backup and what a restore writes are each judged once, when a
   command starts to use them and before anything is written; a command that only reads a refused
-  index stops too, with exit 1, or with the status of a missing Ollama or key when `ayl doctor` or
-  `ayl ask` reports one beside it.
-  `AYL_ALLOW_WORK_TREE=1` allows it, with one line on stderr per kind of data; it does not reach
-  `config.env` or the local cards of the engineer's shelf, refused as before. A refusal names the
-  setting and prints no path, and a folder that cannot be checked is refused. `ayl restore` onto a
-  link whose target does not exist is refused instead of being staged beside the link. **A 0.5.x
-  setup with one of these places inside a repository stops at its first command**:
+  index stops too. `AYL_ALLOW_WORK_TREE=1` allows it, with one line on stderr per kind of data; it
+  does not reach `config.env` or the local cards of the engineer's shelf, refused as before. A
+  refusal is a fixed sentence that names the setting and prints no path, and a folder that cannot be
+  checked is refused. The notice of an index or a chat history at its old default is printed only
+  when every place it names is allowed; otherwise one fixed line points to the upgrade page.
+  `ayl restore` onto a link whose target does not exist is refused instead of being staged beside the
+  link. **A 0.5.x setup with one of these places inside a repository stops at its first command**:
   [upgrading](upgrading.md#from-05x-to-060) has the move.
 - **The locked PDF library is updated for its advisories.** `uv.lock` moves pypdf 6.21.4 to 7.4.2,
   past the 20 that pypdf has published against 6.21.4 (GHSA-vxwm-8m4v-3m2w, the memory a crafted font

@@ -76,8 +76,8 @@ changes nothing and says so:
    `LLM_BACKEND` or `EMBED_BACKEND`; a `.env` that sets neither does not stop it. It is read
    beneath exported variables and the project's `.env` ([configuration](configuration.md)).
 5. **Libraries** — names your index (`~/AskYourLibrary/index`) and what `ayl add` puts in it. An
-   index or chat history an earlier version kept in the clone is reported with the commands that
-   move it ([upgrading](upgrading.md#the-index-moved-to-ayl_homeindex)); nothing is moved for you,
+   index or chat history an earlier version kept in the clone is reported, and
+   [upgrading](upgrading.md#move-an-index-and-the-chat-history) has the move; nothing is moved for you,
    and no second index is built beside it.
 
 Then it runs `ayl doctor` and prints the next commands, in the form this install types them (bare

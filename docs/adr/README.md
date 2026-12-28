@@ -1319,7 +1319,8 @@ the committed `corpus/toc/` included, which only a direct run regenerates. Nor t
    and one line on stderr per process: the new default, this path, and the move as the two
    commands `ayl backup <dir>` and `ayl restore <dir>/<timestamp> --db … --chat-db …`. A
    `data/lancedb` without that table is no index this configuration answers from and does not
-   count.
+   count. *Amended 2026-12-27:* refused inside a git work tree too, and that line is printed only when
+   every place it names is allowed ([ADR-032](#adr-032-the-readers-text-is-refused-inside-a-git-work-tree-with-one-override)).
 3. Otherwise → `$AYL_HOME/index`, created by the first write.
 
 The chat database has a second clause of its own (`ui.launcher.legacy_chat_db`), and it is not the
@@ -1880,8 +1881,18 @@ by one function (`home.refuse_in_work_tree`):
 A command that only reads is refused too. The text is already in the tree when it runs, a reader
 who only asks would otherwise never hear of it, and `ayl ask` writes a scratchpad.
 
-A refusal is one sentence: what chose the place, the smaller way out (the variable or option that
-moves that one kind of data) and the override. It prints no path, so it can be pasted into an issue.
+A refusal is one fixed sentence: what chose the place, the smaller way out (the variable or option
+that moves that one kind of data) and the override. It names a setting and never a value: no path of
+the machine and no command worked out from its settings, so it does not depend on how they combine
+and can be pasted into an issue. How to move an index or a chat history is in one place,
+[the upgrade page](../upgrading.md#move-an-index-and-the-chat-history), as commands the reader fills in.
+
+The two notices of an old default, `data/lancedb` and `.chainlit/chat.db`, are older than this rule
+and do print commands. They keep their 0.5 text, and are printed only when every place they name
+passes the check as it stands; otherwise one fixed line says what is there and points to that page.
+In less usual combinations of settings (`LIBRARY_DB_PATH` or `AYL_CHAINLIT_DIR` set to one place, old
+data in another, or the override given to one command and not to the ones it prints) their advice is
+what it was in 0.5, until #202 removes them with the old defaults.
 
 **One override.** `AYL_ALLOW_WORK_TREE=1`, exactly `1`, read on every check, lets every location
 through, with one line on stderr per process and kind of data. It is the reader's consent about
@@ -1906,7 +1917,8 @@ public-domain inputs of the checkout's own manifest.
 **Consequences.** A 0.5.x setup with one of these places inside a repository stops at its first
 command, and [the upgrade page](../upgrading.md#from-05x-to-060) has the move. Nothing is moved by
 the code. Rejected: one override per location (the same consent asked several times), refusing only
-writes (above), and trusting `.gitignore` (`git add -f` walks through it). Measurement: none;
+writes (above), trusting `.gitignore` (`git add -f` walks through it), and a refusal that works out
+the move from the settings (it has to be right for every combination of four of them). Measurement: none;
 `tests/test_work_tree_boundary.py` holds the table above as tests.
 
 [reports]: ../eval-results/

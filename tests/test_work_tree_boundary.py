@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +29,7 @@ from ask_your_library.ingest import add_folder
 from ask_your_library.ingest.backup import BackupError, backup, restore
 from ask_your_library.runner import RunResult
 from ask_your_library.ui import launcher
-from conftest import run_fresh
+from conftest import REPO, SCRUBBED, run_fresh
 from test_add_folder import PARA, FakeEmbedder, write
 from test_ayl_init import STARTER, demo_library, init, machine  # noqa: F401
 from test_backup import chat_db, chat_rows
@@ -494,6 +495,59 @@ def test_a_fixed_line_holds_no_path_and_no_command():
     for line in home.OLD_DEFAULT.values():
         assert "docs/upgrading.md" in line and f"{OVERRIDE}=1" in line
         assert not re.search(r"`|\buv run\b|\bayl \w|\bmv\b|(^|\s)[/~]", line)
+
+
+def page_blocks(heading: str) -> list[str]:
+    """The shell blocks under one heading of the upgrading page, as it gives them."""
+    page = (REPO / "docs" / "upgrading.md").read_text(encoding="utf-8")
+    section = re.split(r"(?m)^#{2,3} ", page.split(f"\n### {heading}\n", 1)[1])[0]
+    return [textwrap.dedent(block)
+            for block in re.findall(r"(?ms)^ *```bash\n(.*?)^ *```$", section)]
+
+
+def test_the_move_on_the_upgrading_page_works_as_written(tmp_path, library):
+    """Its commands, typed in a clone whose settings name other places: the
+    book and the history reach the new defaults and the clone gains nothing."""
+    copy, restore_it, check, clear_away = blocks = page_blocks("Move an index and the chat history")
+    assert "#" not in "".join(blocks), "an interactive zsh has no comments"
+    assert [("TIMESTAMP" in block, OVERRIDE in block, "mv " in block) for block in blocks] == [
+        (False, True, False), (True, False, False), (False, False, False), (False, False, True)]
+
+    clone, reader_home, bin_dir = tmp_path / "clone", tmp_path / "reader", tmp_path / "bin"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    shutil.copy(REPO / "pyproject.toml", clone)
+    shutil.copytree(REPO / "src", clone / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    demo_library(clone / "data" / "lancedb", ["meditations"])
+    write(clone / "data", ".ayl-ingest-lancedb.lock", "")       # what building it there left
+    (clone / ".chainlit").mkdir()
+    shutil.copy(library.copy / "chat.db", clone / ".chainlit")
+    write(clone, ".env", f"LIBRARY_DB_PATH={tmp_path / 'other'}\nAYL_CHAINLIT_DIR={tmp_path}\n")
+    reader_home.mkdir()
+    # `uv run` is all the page needs of uv: what follows it, from this environment
+    write(bin_dir, "uv", '#!/bin/sh\n[ "$1" = run ] || exit 64\nshift\nexec "$@"\n').chmod(0o755)
+    write(bin_dir, "ayl", f'#!/bin/sh\nexec "{sys.executable}" -c "import sys; from '
+                          'ask_your_library.ayl import main; sys.exit(main())" "$@"\n').chmod(0o755)
+    env = {name: value for name, value in os.environ.items() if name not in SCRUBBED}
+    env |= {"HOME": str(reader_home), "PYTHONPATH": str(clone / "src"),
+            "PYTHONDONTWRITEBYTECODE": "1", "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+
+    def typed(block: str) -> str:
+        done = subprocess.run(["bash", "-ec", block], cwd=clone, env=env, capture_output=True,
+                              text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+    before = files(clone)
+    folder = re.search(r"(?m)^backup written to (.+)$", typed(copy)).group(1)
+    typed(restore_it.replace("TIMESTAMP", Path(folder).name))
+    assert "Meditations" in (shown := typed(check)) and "chat.db" in shown
+    assert files(clone) == before, "nothing is written in the clone"
+    typed(clear_away)
+    (clone / ".env").unlink()                                   # the page's last step
+    assert "Meditations" in typed("uv run ayl books")
+    assert set(files(clone)) < set(before)
+    new = reader_home / "AskYourLibrary"
+    assert chat_rows(new / "ui" / ".chainlit" / "chat.db") == chat_rows(library.copy / "chat.db")
+    assert (new / "index").is_dir() and home.git_work_tree_of(new / "index") is None
 
 
 def test_the_demo_library_under_ayl_home_follows_the_rule(reader, tmp_path):
