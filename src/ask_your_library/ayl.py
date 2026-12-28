@@ -312,11 +312,11 @@ def run_doctor(rest: list[str]) -> int:
     # LIBRARY_DB_PATH, one read at the old default in the working directory and
     # the default under AYL_HOME are three different situations, and this is
     # the command that says which. An index refused inside a git work tree is
-    # the preflight's problem, reported below.
-    if db is None:
-        cli.say(f"index: {DB_CHOICE.path} — {DB_CHOICE.reason}")
-    else:
-        cli.say(f"index: {db} — named with --db")
+    # the preflight's problem, reported below, and its path is not printed.
+    chosen_by = config.CHOSEN_BY[config.DB_CHOICE.clause] if db is None else "--db"
+    if init_cmd.index_refusal(db or config.DB_PATH, chosen_by) is None:
+        cli.say(f"index: {db} — named with --db" if db is not None else
+                f"index: {DB_CHOICE.path} — {DB_CHOICE.reason}")
     problems = report_environment(db_path=db, backend=args.backend, doctor=True)
     kinds = getattr(problems, "kinds", ())
     if "index_in_checkout" in kinds or (db is None and "no_db" in kinds

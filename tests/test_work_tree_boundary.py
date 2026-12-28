@@ -12,7 +12,7 @@ Every folder name carries MARK, so a refusal that printed a path would show it.
 """
 import errno
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +23,7 @@ import lancedb
 import pytest
 
 from ask_your_library import ayl, cli, config, home, init_cmd, preflight
+from ask_your_library.hints import command
 from ask_your_library.ingest import add_folder
 from ask_your_library.ingest.backup import BackupError, backup, restore
 from ask_your_library.runner import RunResult
@@ -308,7 +309,8 @@ def test_a_command_that_reads_never_opens_a_refused_index(argv, reader, tmp_path
     # no Ollama goes before the refusal in a status, as before every other problem
     assert ayl.main([*argv, *extra]) == {"doctor": preflight.EXIT_NO_LOCAL_RUNTIME}.get(argv[0], 1)
     assert preflight.exit_code(preflight.check_environment(index_only=True)) == 1
-    assert len(boundary_lines(capsys.readouterr().err)) == 1
+    captured = capsys.readouterr()
+    assert len(boundary_lines(captured.err)) == 1 and MARK not in captured.out + captured.err
     assert files(tree) == before
 
 
@@ -356,46 +358,6 @@ def test_a_tilde_in_library_db_path_is_judged_in_both_places_it_names(inside, re
         os.chdir(previous)
 
 
-def test_the_move_the_old_default_notices_print_is_accepted_in_a_checkout(reader, tmp_path):
-    """The readers those notices are for have the index in a clone: the backup as
-    printed goes through, and so does keeping either place as printed."""
-    tree, at = checkout(tmp_path)
-    old = at / "data" / "lancedb"
-    shutil.copytree(reader.lib.db, old)
-    reader.index(old, 2)
-    notice = config.legacy_db_notice(config.DB_CHOICE)
-    printed = notice.split("To move it: `", 1)[1].split("`", 1)[0].split()
-    assert ayl.main(["backup", str(reader.out)]) == 1
-    with pytest.MonkeyPatch.context() as only_the_backup:
-        only_the_backup.setenv(*printed[0].split("="))
-        assert printed[-2:] == ["backup", "<dir>"] and ayl.main(["backup", str(reader.out)]) == 0
-    [copy] = reader.out.iterdir()
-    printed = shlex.split(notice.split("then `", 1)[1].split("`", 1)[0])
-    assert ayl.main(["restore", str(copy), *printed[printed.index("--db"):]]) == 0
-    for text in (notice, launcher.legacy_chat_db_notice(tree / ".chainlit" / "chat.db")):
-        assert f"where it is, with {OVERRIDE}=1 too if that is inside a git repository" in text
-
-
-def test_a_printed_move_into_a_checkout_sends_the_reader_out_of_it_first(reader, tmp_path):
-    tree, at = checkout(tmp_path)
-    choice = config.DbPathChoice(at / "data" / "lancedb", 2, "old")
-
-    def notices():
-        return (config.legacy_db_notice(choice),
-                launcher.legacy_chat_db_notice(tree / ".chainlit" / "chat.db"))
-    reader.unset("AYL_CHAINLIT_DIR")                    # set, that notice is never printed
-    reader.set(config, "AYL_HOME", at / "state")
-    for text in notices():
-        assert "The new place is inside a git repository too: set AYL_HOME to a folder" in text
-    reader.set(config, "AYL_HOME", reader.out)
-    assert not any("The new place is" in text for text in notices())
-    reader.out.mkdir()
-    for folder in ("index", "ui"):                      # that folder alone
-        (reader.out / folder).symlink_to(at)
-        assert "The new place is" in notices()[0]
-        (reader.out / folder).unlink()
-
-
 @pytest.mark.parametrize("dry", [["--dry-run"], []], ids=["dry run", "real run"])
 def test_ayl_init_reports_a_refused_demo_cache_in_one_line(dry, reader, machine,  # noqa: F811
                                                            tmp_path, capsys):
@@ -422,10 +384,14 @@ def test_ayl_init_refuses_the_index_and_never_opens_it(clause, dry, reader, mach
     assert init("--no-demo", *dry) == preflight.EXIT_NOT_READY
     captured = capsys.readouterr()
     assert len(boundary_lines(captured.err)) == 1
-    if not dry:                                         # no command that would be refused next
+    # not said twice of one place, and the clone's own index is another one
+    assert captured.out.count(home.OLD_DEFAULT["index"]) == (clause == 1)
+    assert str(machine.clone) not in captured.out + captured.err
+    if not dry:                                         # one fixed step, and no other command
         steps = captured.out.split("Next steps:")[1]
-        assert "move your index out" in steps and "Wherever LIBRARY_DB_PATH" in steps
-        assert not any(verb in steps for verb in ("ayl add", "ayl ask", "ayl ui"))
+        assert steps.split() == ("resolve the refusal of your index printed in step 5 (it names the "
+                                 f"setting and the way out), then run `{command('ayl init')}` "
+                                 "again").split()
 
 
 def test_ayl_init_reads_an_old_index_again_with_the_override(reader, machine,  # noqa: F811
@@ -437,6 +403,97 @@ def test_ayl_init_reads_an_old_index_again_with_the_override(reader, machine,  #
     reader.env(OVERRIDE, "1")
     init("--no-demo", "--dry-run")
     assert "it holds only the demo corpus" in capsys.readouterr().out
+
+
+# --- an old default: its notice with commands, or one fixed line -----------------------
+
+@pytest.fixture
+def old_defaults(machine, reader):  # noqa: F811
+    """A clone with an index and a history at the old defaults, `ayl init` run
+    elsewhere; the new defaults are the ones under AYL_HOME."""
+    demo_library(machine.clone / "data" / "lancedb", ["meditations"])
+    write(machine.clone / ".chainlit", "chat.db", "")
+    reader.set(launcher, "REPO_ROOT", str(machine.clone))
+    reader.unset("AYL_CHAINLIT_DIR")
+    return machine
+
+
+def refuse(place, old_defaults, tmp_path):
+    """`place` inside a checkout, and only it."""
+    if place == "the old place":
+        (old_defaults.clone / ".git").mkdir()
+        return
+    tree, at = checkout(tmp_path)
+    old_defaults.home.mkdir()
+    for folder in ("index", "ui"):
+        (old_defaults.home / folder).symlink_to(at)
+
+
+def holds_no_move(text: str, old_defaults) -> bool:
+    return not any(part in text for part in (
+        "ayl backup", "ayl restore", "mv ", "LIBRARY_DB_PATH=", "AYL_CHAINLIT_DIR=", MARK,
+        str(old_defaults.clone), str(old_defaults.home / "ui")))
+
+
+@pytest.mark.parametrize("place", ["the old place", "the new default"])
+def test_ayl_init_says_a_refused_old_default_in_one_fixed_line(place, old_defaults, tmp_path,
+                                                               capsys):
+    refuse(place, old_defaults, tmp_path)
+    init("--demo")
+    captured = capsys.readouterr()
+    for kind in ("index", "chat"):
+        assert captured.out.count(home.OLD_DEFAULT[kind]) == 1
+    assert holds_no_move(captured.out + captured.err, old_defaults)
+    assert "demo library: NOT built" in captured.out and old_defaults.builds == []
+
+
+def typed_in(clone: Path, verb: str, **env) -> subprocess.CompletedProcess:
+    """`ayl <verb>` in the clone, where the old default is what it reads, and no Ollama."""
+    return run_fresh(f"import sys\nfrom ask_your_library import ayl\nsys.exit(ayl.main([{verb!r}]))",
+                     cwd=clone, check=False, OLLAMA_URL="http://127.0.0.1:1", **env)
+
+
+def test_a_command_over_a_refused_old_index_prints_its_refusal_alone(old_defaults, tmp_path):
+    refuse("the old place", old_defaults, tmp_path)
+    child = typed_in(old_defaults.clone, "doctor", AYL_HOME=str(old_defaults.home))
+    [line] = boundary_lines(child.stderr)
+    assert child.returncode and "the old default data/lancedb puts the index" in line
+    assert holds_no_move(child.stdout + child.stderr, old_defaults)
+
+
+def test_a_command_with_only_the_new_default_refused_prints_one_fixed_line(old_defaults, tmp_path):
+    refuse("the new default", old_defaults, tmp_path)
+    child = typed_in(old_defaults.clone, "books", AYL_HOME=str(old_defaults.home))
+    assert child.returncode == 0 and "Meditations" in child.stdout
+    assert child.stderr.splitlines() == [home.OLD_DEFAULT["index"]]
+    assert holds_no_move(child.stdout, old_defaults)
+
+
+@pytest.mark.parametrize("places", [["the old place", "the new default"], []],
+                         ids=["with the override", "outside any repository"])
+def test_an_allowed_old_default_gets_its_notice_whole(places, reader, old_defaults, tmp_path,
+                                                      capsys):
+    for place in places:
+        refuse(place, old_defaults, tmp_path)
+        reader.env(OVERRIDE, "1")
+    old = old_defaults.clone / "data" / "lancedb"
+    index = config.legacy_db_notice(config.DbPathChoice(old, 2, "old"))
+    chat = launcher.legacy_chat_db_notice(old_defaults.clone / ".chainlit" / "chat.db")
+    assert f"To move it: `{command('ayl backup <dir>')}`, then `" in index
+    assert OVERRIDE not in index + chat
+    init("--no-demo")
+    out = capsys.readouterr().out
+    assert index.removeprefix("note: ") in out and chat in out
+    assert not any(line in out for line in home.OLD_DEFAULT.values())
+    child = typed_in(old_defaults.clone, "books", AYL_HOME=str(old_defaults.home),
+                     **{OVERRIDE: "1" if places else ""})
+    assert child.returncode == 0 and index in child.stderr.splitlines()
+
+
+def test_a_fixed_line_holds_no_path_and_no_command():
+    for line in home.OLD_DEFAULT.values():
+        assert "docs/upgrading.md" in line and f"{OVERRIDE}=1" in line
+        assert not re.search(r"`|\buv run\b|\bayl \w|\bmv\b|(^|\s)[/~]", line)
 
 
 def test_the_demo_library_under_ayl_home_follows_the_rule(reader, tmp_path):
@@ -508,6 +565,10 @@ def test_a_link_loop_is_refused_without_its_path(setting, reader, tmp_path):
                       "except home.WorkTreeRefusal as error: print(error)\n", AYL_HOME=str(loop))
     assert "AYL_HOME puts the index in a folder that could not be checked" in child.stdout
     assert MARK not in child.stdout + child.stderr
+    child = run_fresh("import sys\nfrom ask_your_library import ayl\nsys.exit(ayl.main(['doctor']))",
+                      check=False, AYL_HOME=str(loop), OLLAMA_URL="http://127.0.0.1:1")
+    assert "AYL_HOME puts the index in a folder that could not be checked" in child.stderr
+    assert child.returncode and MARK not in child.stdout + child.stderr
 
 
 def test_the_old_chat_db_of_a_checkout_is_refused_by_its_name(reader, tmp_path):

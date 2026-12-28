@@ -158,7 +158,7 @@ try:
 except WorkTreeRefusal as _refusal:
     raise SystemExit(str(_refusal)) from None
 if not os.environ.get("AYL_CHAINLIT_DIR") and launcher.legacy_chat_db() is not None:
-    print(launcher.legacy_chat_db_notice(launcher.legacy_chat_db()), file=sys.stderr)
+    print(launcher.old_chat_notice(launcher.legacy_chat_db()), file=sys.stderr)
 CHAT_DB_PATH = CHAINLIT_DIR / "chat.db"
 
 

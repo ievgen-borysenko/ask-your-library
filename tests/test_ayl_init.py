@@ -625,7 +625,7 @@ def test_an_old_index_in_the_working_directory_gets_the_move_not_a_second_index(
     machine.mp.setattr(config, "DB_PATH", old)
     assert init("--demo") == preflight.EXIT_NOT_READY
     out = capsys.readouterr().out
-    assert (f"`AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
+    assert (f"`{command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db") in out
     assert "demo library: NOT built" in out
     assert f"--db {machine.home / 'demo' / 'index'}` in that restore" in out, \

@@ -63,6 +63,13 @@ KINDS = {
 }
 NO_OVERRIDE = ("cards", "config.env")
 
+# Printed of data at its old default when the commands of its notice would be refused.
+_OLD_DEFAULT = ("note: {} is at the old default, {}, and that place or the one it would move to is "
+                "inside a git repository, or could not be checked for one. docs/upgrading.md says "
+                "how to move it; AYL_ALLOW_WORK_TREE=1 allows a place inside a repository.")
+OLD_DEFAULT = {"index": _OLD_DEFAULT.format("an index", "data/lancedb"),
+               "chat": _OLD_DEFAULT.format("the web chat's history", ".chainlit/chat.db")}
+
 
 class WorkTreeRefusal(RuntimeError):
     """A place refused because it is, or may be, inside a git work tree."""
@@ -111,18 +118,6 @@ def private_dir(*parts: str) -> Path:
 _announced: set[str] = set()        # the kinds whose override line this process has printed
 
 
-def home_first(*places: Path) -> str:
-    """What a printed move says before its commands when one of `places`,
-    where they move to, is itself inside a git work tree, else nothing."""
-    try:
-        if not any(git_work_tree_of(place) for place in places):
-            return ""
-    except (OSError, RuntimeError):
-        pass
-    return ("The new place is inside a git repository too: set AYL_HOME to a folder outside any, "
-            "then run this again for the paths to move to. ")
-
-
 def refuse_in_work_tree(path: Path, kind: str, chosen_by: str = "AYL_HOME") -> Path:
     """`path` itself, refused (WorkTreeRefusal) when it lies inside a git work
     tree, or when that cannot be told. `kind` is a key of KINDS; `chosen_by`
@@ -152,6 +147,17 @@ def refuse_in_work_tree(path: Path, kind: str, chosen_by: str = "AYL_HOME") -> P
         print(f"note: {placed}. {ALLOW_WORK_TREE}=1 allows it; to move it, {way_out}.",
               file=sys.stderr)
     return path
+
+
+def old_default_notice(kind: str, notice: str, *named: Path) -> str:
+    """`notice`, whose commands move data out of an old default, when every place
+    it names passes the check as it stands; else the fixed line of `kind`."""
+    try:
+        for place in () if work_tree_allowed() else named:
+            refuse_in_work_tree(place, kind)
+    except WorkTreeRefusal:
+        return OLD_DEFAULT[kind]
+    return notice
 
 
 def scratch_dir() -> Path:

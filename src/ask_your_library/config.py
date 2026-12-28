@@ -242,24 +242,26 @@ def legacy_db_notice(choice: DbPathChoice, home: Path | None = None) -> str:
 
     Every path that lands in a command or an assignment is shell-quoted: the
     reader copies these lines into a terminal, and an `AYL_HOME` with a space
-    in it would split the argument, one with a `$` or a backtick would run.
-
-    The old place is usually a checkout, where every command refuses the index
-    (ADR-032), so the backup and the way to keep it both name the override."""
-    from .home import home_first                # home imports this module
+    in it would split the argument, one with a `$` or a backtick would run."""
     base = settled(AYL_HOME if home is None else home)
     index, chat = shlex.quote(str(base / "index")), shlex.quote(str(base / "ui" / ".chainlit" /
                                                                   "chat.db"))
     return (f"note: reading the index at {choice.path}, the old default. The default is now "
             f"{base / 'index'} ($AYL_HOME/index); the old place is read until "
-            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. "
-            f"{home_first(base / 'index', base / 'ui' / '.chainlit')}To move it: `AYL_ALLOW_WORK_TREE=1 {command('ayl backup <dir>')}`, then "
+            f"{LEGACY_DB_SUNSET}, when it becomes an error. Nothing is moved for you. To move "
+            f"it: `{command('ayl backup <dir>')}`, then "
             f"`{command('ayl restore <dir>/<timestamp>')} --db {index} "
             f"--chat-db {chat}`, then move "
             f"{LEGACY_DB_PATH} out of this directory, and the checkout's .chainlit/chat.db "
             f"(with its -wal/-shm) if there is one; or set "
-            f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))} to keep the index where it is, "
-            f"with AYL_ALLOW_WORK_TREE=1 too if that is inside a git repository.")
+            f"LIBRARY_DB_PATH={shlex.quote(str(choice.path))} to keep the index where it is.")
+
+
+def old_index_notice(choice: DbPathChoice, lead: str = "note: ") -> str:
+    """`legacy_db_notice` opened by `lead`, or the fixed line where a place it names is refused."""
+    from .home import ayl_home, old_default_notice      # home imports this module
+    return old_default_notice("index", lead + legacy_db_notice(choice).removeprefix("note: "),
+                              choice.path, ayl_home() / "index", ayl_home() / "ui" / ".chainlit")
 
 
 DB_CHOICE = resolve_db_path()
@@ -311,7 +313,7 @@ def confirm_db_path() -> Path:
     from .home import refuse_in_work_tree      # home imports this module
     refuse_in_work_tree(DB_PATH, "index", CHOSEN_BY[DB_CHOICE.clause])
     if DB_CHOICE.clause == 2:
-        print(legacy_db_notice(DB_CHOICE), file=sys.stderr)
+        print(old_index_notice(DB_CHOICE), file=sys.stderr)
     _db_confirmed = True
     return DB_PATH
 

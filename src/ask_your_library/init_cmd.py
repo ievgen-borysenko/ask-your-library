@@ -429,10 +429,10 @@ def demo_state(path: Path, backend: str, wanted: dict[str, str]) -> tuple[str, s
 
 def legacy_indexes() -> list[tuple[Path, str]]:
     """Every index or chat database from before ADR-026 this run can see,
-    with the notice that names the move as commands. Nothing is moved."""
+    with its notice or the fixed line in its place. Nothing is moved."""
     found = []
     if config.DB_CHOICE.clause == 2:
-        found.append((config.DB_CHOICE.path, config.legacy_db_notice(config.DB_CHOICE)))
+        found.append((config.DB_CHOICE.path, config.old_index_notice(config.DB_CHOICE)))
     elif REPO_ROOT:
         # Clause 2 is the working directory's, by design; run from elsewhere,
         # the clone's own old index is not read — and a demo build here would
@@ -440,12 +440,12 @@ def legacy_indexes() -> list[tuple[Path, str]]:
         old = Path(REPO_ROOT) / config.LEGACY_DB_PATH
         if (old / f"{config.TABLES['transcripts']}.lance").is_dir():
             choice = config.DbPathChoice(old, 2, "")
-            found.append((old, f"note: the clone at {REPO_ROOT} holds an index at the old "
-                               f"default, read only by a command run in the clone. "
-                               + config.legacy_db_notice(choice).removeprefix("note: ")))
+            found.append((old, config.old_index_notice(
+                choice, f"note: the clone at {REPO_ROOT} holds an index at the old default, read "
+                        f"only by a command run in the clone. ")))
     chat = launcher.legacy_chat_db()
     if chat is not None:
-        found.append((chat, launcher.legacy_chat_db_notice(chat)))
+        found.append((chat, launcher.old_chat_notice(chat)))
     return found
 
 
@@ -753,9 +753,10 @@ def _run(args) -> int:
     # --- 5 ---
     step(5, "Libraries")
     reader_index = config.DB_PATH
-    note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
     index_refused = index_refusal(reader_index, config.CHOSEN_BY[config.DB_CHOICE.clause])
-    if index_refused:
+    if not index_refused:
+        note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
+    else:
         # An error state, not a remark: every command that opens this index
         # refuses it, so the run is not set up — and says so in its status,
         # the dry run's included, even when a demo library is built.
@@ -763,8 +764,11 @@ def _run(args) -> int:
         refused.append("your index's folder is refused")
     legacy = legacy_indexes()
     for path, notice in legacy:
+        if index_refused and config.settled(path) == config.settled(reader_index):
+            continue                                    # its refusal is printed above
         note(notice)
-        if (path.name == "lancedb" and not index_refusal(path, config.CHOSEN_BY[2])
+        if (path.name == "lancedb" and notice != home.OLD_DEFAULT["index"]
+                and not index_refusal(path, config.CHOSEN_BY[2])
                 and demo_state(path, embed, {})[0] == "complete"):
             # Every book in it came from the manifest: it IS a demo library,
             # and restoring it there keeps the reader's own index empty.
@@ -799,7 +803,7 @@ def _run(args) -> int:
         demo_blocked = True
     elif legacy and any(path.name == "lancedb" for path, _ in legacy):
         note("demo library: NOT built — an index from an earlier version is there (above). Move "
-             "it with the commands printed rather than build a second one beside it.")
+             "it rather than build a second one beside it.")
         demo_missed = True
     elif not REPO_ROOT or not (Path(REPO_ROOT) / "scripts" / "ingest_demo_corpus.py").is_file():
         # Bare on purpose: this is printed where there is no clone to `uv run` in.
@@ -942,11 +946,8 @@ def next_steps(demo_index: Path | None, llm: str, reader_index: Path, refused: b
     before a research question has them wait minutes on the local model."""
     say("Next steps:")
     if refused:         # `ayl add`, `ayl ask` and `ayl ui` would each be refused over it
-        say("  move your index out of the git repository first (step 5). Wherever LIBRARY_DB_PATH")
-        say("  is set to the old place, delete that line or name the new one. Then run")
-        say(f"  {command('ayl init')} again.")
-        if demo_index is not None:
-            say(f"  LIBRARY_DB_PATH={quoted(demo_index)} {command('ayl ask')} \"{FIRST_QUESTION}\"")
+        say("  resolve the refusal of your index printed in step 5 (it names the setting and the")
+        say(f"  way out), then run `{command('ayl init')}` again")
         return
     say(f"  {command('ayl add ~/books')}")
     say(f"      index your own .txt / .md / .epub / .pdf books into {reader_index}, then ask")
