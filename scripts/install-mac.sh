@@ -192,7 +192,7 @@ done
 # as printed in bash or zsh: an argument holding anything but letters, digits
 # and _ . / : @ % + , = - is single-quoted, and so is an empty one or one that
 # starts with = or ~, which the shells expand. Unquoted, the range step 9 passes
-# (`--python >=3.11.5,<3.15`) is two redirections. Every other command this
+# (`--python >=3.11.5,<3.14`) is two redirections. Every other command this
 # script runs holds none of these and prints exactly as it did.
 shown_command() {
     local arg out="" LC_ALL=C quote="'\\''"
