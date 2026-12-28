@@ -106,7 +106,8 @@ fast, on what the library lets a caller bound:
   `MAX_PAGE_TREE_PAGE_ENTRIES` entries copied into its pages, and the
   outline walk, and the form-field walk that is never made, past
   `MAX_OUTLINE_ENTRIES` entries or `MAX_OUTLINE_DEPTH` levels, at most
-  `MAX_FORM_DRAWS` forms drawn a page, XMP size and element count, the
+  `MAX_FORM_DRAWS` forms drawn a page, the named destinations read with the
+  outline (`MAX_NAMED_DESTINATIONS`), XMP size, element count and depth, the
   recovery of a damaged stream; the library also detects reference cycles,
   forbids entity declarations in XMP and rebuilds a damaged cross-reference
   table by one scan;
@@ -165,7 +166,7 @@ MAX_STREAM_BYTES = 16 * 1024 * 1024          # one inflated stream (the library'
 MAX_STREAM_FILTERS = 4
 # The library sums each filter's input and output for one stream: room for
 # every allowed filter to take in and give out one capped stream. The raw stream
-# is bounded only by the file and an ASCII filter's output is not capped, so
+# is bounded only by the file and an ASCIIHex filter's output is not capped, so
 # that is not a proof; but a chain that reaches this cap moves several times the
 # 16 MiB inflate cap every real book's stream stays under. It bounds the sum of
 # counted bytes, not which books can be read.
@@ -195,6 +196,9 @@ MAX_OUTLINE_ENTRIES = 10_000
 # library walks both recursively.
 MAX_OUTLINE_DEPTH = 32
 MAX_PAGE_TREE_DEPTH = 64
+# The named destinations and the nodes of their tree, read with the outline;
+# past this the book is read by its pages. The library's own value.
+MAX_NAMED_DESTINATIONS = 100_000
 # The entries the library copies into the pages it builds while it walks the
 # page tree: each page's own and those it inherits, once for every reference to
 # it, so one page of a hundred thousand entries named ten thousand times is not
@@ -212,9 +216,10 @@ MAX_XMP_BYTES = 1024 * 1024
 MAX_XMP_ELEMENTS = 10_000
 # Objects the library may visit to find a document catalogue that is missing.
 MAX_ROOT_RECOVERY = 10_000
-# The entries of one cross-reference stream, one an object: a long book has
-# tens of thousands of objects, rarely more than a few hundred thousand. The
-# library's own value, written out.
+# The entries of one cross-reference stream, or of the table rebuilt when a
+# file's own is broken, one an object: a long book has tens of thousands of
+# objects, rarely more than a few hundred thousand. The library's own value,
+# written out.
 MAX_XREF_STREAM_ENTRIES = 2_000_000
 
 # The process boundary. A 400-page book reads in about 0.6 s and 40 MiB.
@@ -242,6 +247,7 @@ CONFIGURATION = dict(
     # Brotli (PDF 2.0); its decoder is not installed here, so such a stream
     # fails to decode, and is capped all the same.
     brotli_maximum_output_length=MAX_STREAM_BYTES,
+    ascii85_maximum_output_length=MAX_STREAM_BYTES,
     # The filters one stream chains, and the bytes its decoding passes through.
     stream_filters_maximum_length=MAX_STREAM_FILTERS,
     stream_decoding_work_maximum_length=MAX_STREAM_DECODING_BYTES,
@@ -268,8 +274,18 @@ CONFIGURATION = dict(
     # tree); capped as the outline is, the other tree a book may carry.
     form_fields_maximum_entries=MAX_OUTLINE_ENTRIES,
     form_fields_maximum_depth=MAX_OUTLINE_DEPTH,
+    named_destinations_maximum_entries=MAX_NAMED_DESTINATIONS,
+    named_destinations_maximum_depth=MAX_OUTLINE_DEPTH,
+    # Attached files, an XFA form, article threads and the annotations of a
+    # merged page are never read here; capped all the same.
+    embedded_files_maximum_count=1_000,
+    embedded_files_maximum_output_length=MAX_STREAM_BYTES,
+    xfa_decoding_work_maximum_length=MAX_STREAM_DECODING_BYTES,
+    annotations_maximum_per_page=MAX_ARRAY_ELEMENTS,
+    articles_maximum_entries=MAX_OUTLINE_ENTRIES,
     xmp_maximum_input_length=MAX_XMP_BYTES,
     xmp_maximum_element_count=MAX_XMP_ELEMENTS,
+    xmp_maximum_nesting_depth=MAX_OUTLINE_DEPTH,
     # The one external program the library can start (JBIG2 images): never.
     jbig2dec_binary=None,
     # Page merging, which is never done here; the library's own value.
@@ -850,10 +866,11 @@ def read_in_process(path: Path) -> PdfBook:
                 raise PdfRefused(f"the file is larger than {mib(MAX_FILE_BYTES)}")
             with quiet_pypdf(), apply_configuration(**CONFIGURATION):
                 # The constructor's bounds, every one set as the
-                # configuration's are (the second since 6.21.3).
+                # configuration's are.
                 reader = reader_class()(fp, strict=False,
                                         root_object_recovery_limit=MAX_ROOT_RECOVERY,
-                                        xref_stream_maximum_entries=MAX_XREF_STREAM_ENTRIES)
+                                        xref_stream_maximum_entries=MAX_XREF_STREAM_ENTRIES,
+                                        xref_rebuild_maximum_entries=MAX_XREF_STREAM_ENTRIES)
                 if reader.is_encrypted:
                     raise PdfRefused(ENCRYPTED)
                 texts = read_pages(reader)
