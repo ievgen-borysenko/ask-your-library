@@ -9,6 +9,7 @@ graph that explode if anything touches them. A router that quietly grew an
 environment read would pass every other test in this file.
 """
 import argparse
+import sys
 import tomllib
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import lancedb
 import pytest
 import requests
 
-from ask_your_library import ayl, cli, library
+from ask_your_library import ayl, cli, hints, library
 from ask_your_library.catalog import render_catalog, run_catalog
 from ask_your_library.embeddings import OllamaEmbedder
 from ask_your_library.i18n import t
@@ -582,6 +583,17 @@ def test_doctor_reports_a_healthy_index_the_configured_path_does_not_hold(monkey
 
 # --- ui -----------------------------------------------------------------------
 
+CHECK_PYTHON = launcher.check_python
+
+
+@pytest.fixture(autouse=True)
+def supported_python(monkeypatch):
+    """`ayl ui` as on a Python the web chat runs on, whichever runs the suite
+    (the refusal is pinned in tests/test_ui_launcher.py)."""
+    monkeypatch.setattr(launcher, "check_python", lambda: None)
+    monkeypatch.setattr(launcher, "find_spec", lambda name: name)      # with the ui extra
+
+
 def test_ui_runs_chainlit_against_the_packaged_app_on_loopback(monkeypatch, tmp_path):
     """The web chat is in the wheel now: the app that runs is this package's
     own `ui/app.py`, whatever directory the command was typed in."""
@@ -592,7 +604,7 @@ def test_ui_runs_chainlit_against_the_packaged_app_on_loopback(monkeypatch, tmp_
 
     assert ayl.main(["ui", "-w", "--port", "8123"]) == 0
     command, environment = seen[0]
-    assert command == [launcher.chainlit_command(), "run", str(launcher.APP),
+    assert command == [*launcher.chainlit_command(), "run", str(launcher.APP),
                        "--host", "127.0.0.1", "--port", "8123", "-w"]
     assert environment["CHAINLIT_APP_ROOT"] == str((tmp_path / "root").resolve())
 
@@ -618,33 +630,51 @@ def test_ui_writes_the_projects_config_into_the_app_root_before_starting(monkeyp
                                                   "http://127.0.0.1:8123"]
 
 
+def test_ui_on_an_unsupported_python_is_refused_before_the_app_root_is_touched(monkeypatch,
+                                                                               tmp_path):
+    """Preparing first rewrote the configuration, or failed on it, instead."""
+    config = tmp_path / "root" / ".chainlit" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("as it was")
+    monkeypatch.setenv("AYL_CHAINLIT_DIR", str(config.parent))
+    monkeypatch.setattr(launcher, "check_python", CHECK_PYTHON)
+    monkeypatch.setattr(hints, "UI_PYTHON", ((3, 0), (3, sys.version_info[1] - 1)))
+    with pytest.raises(SystemExit, match="does not run on Python"):
+        ayl.main(["ui"])
+    assert config.read_text() == "as it was"
+    assert set((tmp_path / "root").rglob("*")) == {config.parent, config}
+
+
+def without_chainlit(monkeypatch):
+    monkeypatch.setattr(launcher, "find_spec", lambda name: None)
+    monkeypatch.setattr(launcher.subprocess, "call",
+                        lambda *a, **k: pytest.fail("a server was started without Chainlit"))
+
+
 def test_ui_without_chainlit_names_the_extra(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "root" / ".chainlit"))
-
-    def missing(command, env=None):
-        raise FileNotFoundError(command[0])
-    monkeypatch.setattr(launcher.subprocess, "call", missing)
+    without_chainlit(monkeypatch)
 
     assert ayl.main(["ui"]) == 1
-    assert "--extra ui" in capsys.readouterr().err
+    # one command, and no `uv sync`: an exported UV_PYTHON undoes that one
+    assert (f"extra — `uv run --python {hints.newest_ui_python()} --extra ui ayl ui`.\n"
+            in capsys.readouterr().err)
 
 
 def test_ui_without_chainlit_in_a_tool_install_names_the_reinstall(monkeypatch, tmp_path,
                                                                    capsys):
     """A tool install has no project to `uv sync`: the extra comes with a
-    re-install, in the form uv takes for an extra on a git source."""
+    re-install, in the form uv takes for an extra on a git source, and on a
+    Python the web chat runs on: a forced re-install picks its own otherwise."""
     from ask_your_library import paths
     monkeypatch.setattr(paths, "REPO_ROOT", "")
     monkeypatch.setattr(cli, "package_version", lambda: "0.5.0")
     monkeypatch.setenv("AYL_CHAINLIT_DIR", str(tmp_path / "root" / ".chainlit"))
-
-    def missing(command, env=None):
-        raise FileNotFoundError(command[0])
-    monkeypatch.setattr(launcher.subprocess, "call", missing)
+    without_chainlit(monkeypatch)
 
     assert ayl.main(["ui"]) == 1
     err = capsys.readouterr().err
-    assert ("uv tool install --force 'ask-your-library[ui] @ "
+    assert (f"uv tool install --force --python {hints.newest_ui_python()} 'ask-your-library[ui] @ "
             "git+https://github.com/ievgen-borysenko/ask-your-library@v0.5.0'") in err
     assert "uv run" not in err and "uv sync" not in err
 

@@ -35,9 +35,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
-from .. import config, home
+from .. import config, hints, home
 from ..paths import REPO_ROOT
 
 PACKAGE = Path(__file__).resolve().parent
@@ -349,18 +350,31 @@ def prepare(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> Path:
     return root
 
 
-def chainlit_command() -> str:
-    """The `chainlit` console script beside the interpreter that is running
-    this, or the bare name for PATH to resolve.
+def check_python() -> None:
+    """Refuse a Python the web chat does not run on (`hints.UI_PYTHON`), naming it,
+    the range and the command that gets a supported one. Only the web chat:
+    every other command runs on any Python the package installs on."""
+    if hints.UI_PYTHON[0] <= sys.version_info[:2] <= hints.UI_PYTHON[1]:
+        return
+    first, last = (f"{major}.{minor}" for major, minor in hints.UI_PYTHON)
+    raise SystemExit(
+        f"the web chat does not run on Python {'.'.join(map(str, sys.version_info[:3]))}: "
+        f"it needs {first} to {last}, and {last} is the newest that Chainlit, which it is built "
+        f"on, supports. The other `ayl` commands are not affected. To run it on {last}: "
+        f"{hints.ui_extra(hints.installed_version())}")
 
-    The installation this package was imported from is the one whose Chainlit
-    matches it, and it is not always the one on PATH: a test, a cron line or an
-    editor that calls the interpreter by its absolute path gets an environment
-    where `chainlit` resolves to nothing at all. The bare name is kept as the
-    fallback for an installation that put the script somewhere else; `ayl ui`
-    turns the FileNotFoundError from it into the sentence naming the extra."""
-    beside = Path(sys.executable).parent / "chainlit"
-    return str(beside) if beside.exists() else "chainlit"
+
+def chainlit_command() -> list[str]:
+    """Chainlit as a module of the interpreter that is running this, so the
+    server runs under the Python `check_python` just judged and the Chainlit
+    installed beside this package.
+
+    Never a `chainlit` found on PATH: that one belongs to some other
+    environment, with its own Python and its own copy of this package or none.
+    A module needs no console script, so an installation that puts its scripts
+    somewhere else is served too. `-P` because `-m` alone would put the working
+    directory, a place anyone can prepare, first on the import path."""
+    return [sys.executable, "-P", "-m", "chainlit"]
 
 
 def start(root: Path, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
@@ -379,15 +393,22 @@ def start(root: Path, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     it before it loads the application module — which is what lets `app.py`
     trust that name in its `Host` check.
 
+    Refuses first on a Python the web chat does not run on (`check_python`).
+
     Apart from `prepare` so that a caller can tell the two failures apart: the
-    only FileNotFoundError this raises is the `chainlit` executable, which
-    `ayl ui` answers by naming the extra."""
+    only FileNotFoundError this raises is a Chainlit that is not installed,
+    which `ayl ui` answers by naming the extra."""
+    check_python()
+    if find_spec("chainlit") is None:
+        raise FileNotFoundError("chainlit is not installed for this Python")
     environment = {**os.environ, "CHAINLIT_APP_ROOT": str(root),
                    "ASK_SCRATCH_DIR": str(scratch_dir())}
-    return subprocess.call([chainlit_command(), "run", str(APP), "--host", host,
+    return subprocess.call([*chainlit_command(), "run", str(APP), "--host", host,
                             "--port", str(port), *(extra or [])], env=environment)
 
 
 def run(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, extra: list[str] | None = None) -> int:
-    """The whole of what `ayl ui` does: prepare the app root, then serve."""
+    """The whole of what `ayl ui` does: refuse a Python the web chat does not
+    run on before anything is written, prepare the app root, then serve."""
+    check_python()
     return start(prepare(host, port), host, port, extra)

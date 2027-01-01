@@ -36,6 +36,17 @@ PACKAGE_DATA = ("ask_your_library/ui/chainlit_config.toml",
                 "ask_your_library/ui/welcome.md")
 
 
+CHECK_PYTHON = launcher.check_python
+
+
+@pytest.fixture(autouse=True)
+def supported_python(monkeypatch):
+    """Every start here is one on a Python the web chat runs on, whichever runs
+    the suite; the refusal's own test puts the check back."""
+    monkeypatch.setattr(launcher, "check_python", lambda: None)
+    monkeypatch.setattr(launcher, "find_spec", lambda name: name)      # with the ui extra
+
+
 def written_config(root: Path) -> dict:
     return tomllib.loads((root / ".chainlit" / "config.toml").read_text(encoding="utf-8"))
 
@@ -276,23 +287,57 @@ def test_the_prepared_root_is_the_one_chainlit_is_told_to_read(root, monkeypatch
                         lambda command, env=None: seen.update(command=command, env=env) or 0)
 
     assert launcher.run("127.0.0.1", 8123, ["-w"]) == 0
-    assert seen["command"] == [launcher.chainlit_command(), "run", str(launcher.APP),
+    assert seen["command"] == [*launcher.chainlit_command(), "run", str(launcher.APP),
                                "--host", "127.0.0.1", "--port", "8123", "-w"]
     assert seen["env"]["CHAINLIT_APP_ROOT"] == str(root)
     assert written_config(root)["project"]["allow_origins"][0] == "http://localhost:8123"
 
 
-def test_the_chainlit_beside_this_interpreter_is_the_one_that_runs(monkeypatch, tmp_path):
-    """The installation this package was imported from is the one whose
-    Chainlit matches it, and PATH does not always name it: an absolute-path
-    call to the interpreter (a test, a cron line, an editor) resolves
-    `chainlit` to nothing at all."""
-    (tmp_path / "bin").mkdir()
-    monkeypatch.setattr(launcher.sys, "executable", str(tmp_path / "bin" / "python"))
-    assert launcher.chainlit_command() == "chainlit"          # no script beside it
+@pytest.mark.parametrize(("checkout", "command"), [
+    ("/a/clone", "`uv run --python 3.{} --extra ui ayl ui`"),
+    ("", "`uv tool install --force --python 3.{} 'ask-your-library[ui] @ git+")])
+def test_a_python_chainlit_does_not_support_is_refused_before_the_server_starts(
+        root, monkeypatch, checkout, command):
+    """Chainlit on a newer Python starts and then answers 500 to its own page's
+    script and stylesheet: a blank page and no error the reader can see."""
+    running = sys.version_info[1]
+    monkeypatch.setattr("ask_your_library.paths.REPO_ROOT", checkout)
+    monkeypatch.setattr(launcher, "check_python", CHECK_PYTHON)
+    monkeypatch.setattr(launcher.hints, "UI_PYTHON", ((3, 0), (3, running - 1)))
+    monkeypatch.setattr(launcher.subprocess, "call",
+                        lambda *a, **k: pytest.fail("the server was started"))
+    with pytest.raises(SystemExit) as refusal:
+        launcher.run()
+    assert not root.exists()                    # refused before anything is written
+    with pytest.raises(SystemExit, match="does not run on Python"):
+        launcher.start(root)                    # and for a caller that prepared by itself
+    message = str(refusal.value)
+    assert f"does not run on Python 3.{running}." in message
+    assert f"it needs 3.0 to 3.{running - 1}" in message
+    assert command.format(running - 1) in message
 
-    (tmp_path / "bin" / "chainlit").write_text("")
-    assert launcher.chainlit_command() == str(tmp_path / "bin" / "chainlit")
+
+def test_a_chainlit_on_path_is_never_the_server(root, monkeypatch, tmp_path):
+    """A `chainlit` on PATH can belong to another environment, on a Python this
+    launcher never checked: a supported launcher then served the blank page.
+    With no Chainlit of its own it says so, and with one it runs that."""
+    ran = tmp_path / "ran"
+    (tmp_path / "bin").mkdir()
+    foreign = tmp_path / "bin" / "chainlit"
+    foreign.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+    foreign.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"), prepend=os.pathsep)
+
+    monkeypatch.setattr(launcher, "find_spec", lambda name: None)
+    with pytest.raises(FileNotFoundError):
+        launcher.run()
+    assert not ran.exists()
+
+    seen = []
+    monkeypatch.setattr(launcher, "find_spec", lambda name: name)
+    monkeypatch.setattr(launcher.subprocess, "call", lambda command, env: seen.extend(command) or 0)
+    launcher.run()
+    assert seen[:5] == [sys.executable, "-P", "-m", "chainlit", "run"]
 
 
 # --- the three files have to be IN the distribution ---------------------------

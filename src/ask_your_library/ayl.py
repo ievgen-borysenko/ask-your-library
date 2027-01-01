@@ -387,7 +387,8 @@ def run_ui(rest: list[str]) -> int:
                         help=f"the port to serve on (default: CHAINLIT_PORT, now "
                              f"{launcher.default_port()})")
     args, extra = parser.parse_known_args(rest)
-    # Only the `chainlit` executable being missing is this sentence. Around the
+    launcher.check_python()                  # before `prepare` writes anything
+    # Only a Chainlit that is not installed is this sentence. Around the
     # whole call it would also answer for a FileNotFoundError raised while the
     # app root was being prepared — a packaged file gone from the wheel — by
     # naming an extra that IS installed.

@@ -2211,7 +2211,7 @@ def test_yes_with_a_token_in_a_url_s_query_is_refused_before_anything(sandbox):
 # step 9 a source build of tiktoken, pydantic-core, jiter and more: a Rust
 # toolchain, crates.io, and a compiler error the reader did not cause. Step 6
 # asks uv for a range instead, from the requires-python floor to PYTHON_CEILING,
-# and the first test below holds that constant to what uv.lock actually covers.
+# and the first test below holds that constant to what uv.lock and the web chat cover.
 CEILING_LINE = re.compile(r"^PYTHON_CEILING=(\d+)\.(\d+)$", re.M)
 # A wheel's compressed tag set: the last three fields of its file name.
 WHEEL_TAGS = re.compile(r"-([^-/]+-[^-/]+-[^-/]+)\.whl$")
@@ -2352,13 +2352,15 @@ def test_the_wheel_reader_reads_the_tags_that_decide_a_series():
     assert not published_for("py3-none-any", "arm64")
 
 
-def test_the_ceiling_is_the_newest_python_series_the_locked_wheels_cover():
+def test_the_ceiling_is_the_newest_python_series_the_whole_environment_runs_on():
     """Every series from the floor up to PYTHON_CEILING has a macOS wheel of
-    every compiled package in uv.lock, and the series after it does not. The
-    first half keeps step 9 off source builds; the second is the reminder to
-    raise the ceiling when a lock refresh brings the wheels. With the 2026-10
-    lock that is 3.14, which the CI install-script job had shown too: 3.14
-    passed, 3.15 failed on tiktoken."""
+    every compiled package in uv.lock and runs the web chat, which step 9 always
+    installs (`hints.UI_PYTHON`, held to the installed Chainlit by
+    tests/test_ui.py); the series after it fails one of the two. The first half
+    keeps step 9 off source builds and off a web chat that cannot start; the
+    second is the reminder to raise the ceiling. With the 2026-12 lock the
+    wheels reach 3.14 and the web chat 3.13."""
+    from ask_your_library.hints import UI_PYTHON
     floor_major, floor_minor = python_floor()
     major, minor = python_ceiling()
     assert floor_major == major == 3
@@ -2372,13 +2374,38 @@ def test_the_ceiling_is_the_newest_python_series_the_locked_wheels_cover():
             f"installer asks uv for {python_range()}, which takes 3.{series} in: step 9 would "
             "build them from source. The range has to leave that series out: change "
             "PYTHON_CEILING in scripts/install-mac.sh, or requires-python.")
-    assert macos_wheel_gaps(minor + 1), (
-        f"uv.lock now has a macOS wheel for Python 3.{minor + 1} of every compiled package: "
-        f"set PYTHON_CEILING=3.{minor + 1} in scripts/install-mac.sh, and with it the 3.{minor} "
+    assert (major, minor) <= UI_PYTHON[1], (
+        f"the web chat runs on Python up to {UI_PYTHON[1]}, and the installer, which always "
+        f"installs it, takes 3.{minor}: lower PYTHON_CEILING in scripts/install-mac.sh")
+    assert (major, minor) == UI_PYTHON[1] or macos_wheel_gaps(minor + 1), (
+        f"the web chat runs on Python 3.{minor + 1} and uv.lock has a macOS wheel for it of every "
+        f"compiled package: set PYTHON_CEILING=3.{minor + 1} in scripts/install-mac.sh, and with it the 3.{minor} "
         f"that README.md states (the install-mac.sh paragraph of \"From a clone\"), the 3.{minor} "
         "of docs/quick-start.md (the requirements, the note under the clone's `uv sync`, and "
-        "the install-mac.sh paragraph), and the python-version of the install-script job in "
-        ".github/workflows/ci.yml.")
+        "the install-mac.sh paragraph), the `--python` of the web chat's commands in both, and "
+        "the python-version of the test-ui job in ci.yml.")
+
+
+def test_the_series_the_docs_and_ci_call_newest_is_the_newest_with_wheels():
+    """The wheels reach further than PYTHON_CEILING, which also follows the web
+    chat, so the places that state the wheels' own newest series are held to
+    uv.lock here."""
+    floor = python_floor()[1]
+    newest = next(minor for minor in range(floor, floor + 20) if macos_wheel_gaps(minor + 1))
+    quick_start = (REPO / "docs" / "quick-start.md").read_text(encoding="utf-8")
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    job = re.search(r"^  install-script:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)
+    stated = {
+        "docs/quick-start.md, the requirements":
+            re.search(r"to\s+3\.(\d+),\s+the\s+newest\s+series\s+its\s+wheels\s+cover", quick_start),
+        "docs/quick-start.md, the note under the clone's `uv sync`":
+            re.search(r"newer\s+than\s+3\.(\d+)\s+\(Homebrew", quick_start),
+        "the python-version of the install-script job in .github/workflows/ci.yml":
+            re.search(r'python-version: "3\.(\d+)"', job[1] if job else "")}
+    wrong = [place for place, match in stated.items() if not match or int(match[1]) != newest]
+    assert not wrong, (
+        f"3.{newest} is the newest Python series uv.lock has a macOS wheel for of every compiled "
+        f"package; stated otherwise, or no longer found, in: {'; '.join(wrong)}")
 
 
 # uv as far as steps 6 and 9 need it, over a list of interpreters kept in a
@@ -2454,7 +2481,8 @@ def test_the_dry_run_names_the_python_series_it_asks_uv_for(sandbox):
     major, minor = python_ceiling()
     wanted = python_range()
     lines = printed_lines(dry_run(sandbox))
-    assert f"the locked wheels cover Python up to {major}.{minor}: the range for uv is {wanted}" in lines
+    assert (f"the locked environment runs on Python up to {major}.{minor}: the range for uv is {wanted}"
+            in lines)
     assert f"would check: uv python find '{wanted}'" in lines
     assert f"would run 'uv python install {major}.{minor}' when no interpreter answers that" in lines
     assert f"would run: uv sync --locked --extra ui --python '{wanted}'" in lines
@@ -2471,8 +2499,8 @@ def shell_words(line):
 
 @mac_only
 def test_a_printed_range_reads_back_as_the_command_that_runs(sandbox, tmp_path):
-    """`--python >=3.11.5,<3.15` pasted from the plan into a shell is two
-    redirections: a file called `=3.11.5,`, and a read from `3.15`. The range is
+    """`--python >=3.11.5,<3.14` pasted from the plan into a shell is two
+    redirections: a file called `=3.11.5,`, and a read from `3.14`. The range is
     quoted where the plan names the command, where the step runs it and where
     its failure is reported, and each line reads back as the arguments uv is
     given. A command with nothing to quote prints as it always did."""
@@ -2485,7 +2513,7 @@ def test_a_printed_range_reads_back_as_the_command_that_runs(sandbox, tmp_path):
     assert shell_words(next(line.removeprefix("would check: ") for line in lines
                             if line.startswith("would check: "))) == find
     # A uv whose `sync` fails on every interpreter, so the run reaches both lines.
-    uv_with_pythons(sandbox, tmp_path, "3.14.0", wheels=(3, 0))
+    uv_with_pythons(sandbox, tmp_path, "3.13.0", wheels=(3, 0))
     result = real_run(sandbox, "--no-demo")
     assert result.returncode == 1, result.stdout + result.stderr
     lines = printed_lines(result.stdout)
@@ -2550,7 +2578,7 @@ def test_an_exported_uv_python_still_decides(sandbox, tmp_path):
     assert plan.returncode == 0, plan.stderr
     lines = printed_lines(plan.stdout)
     assert "UV_PYTHON is exported, so uv uses the interpreter it names: this step checks" in lines
-    assert "has no wheels for the compiled packages, which are then built from source" in lines
+    assert "does not run the web chat, and one the locked wheels do not cover builds the" in lines
     assert "would run: uv sync --locked --extra ui" in lines
     assert not [line for line in lines if line.startswith(("would check:", "would run 'uv python"))]
     assert invoked(records) == []

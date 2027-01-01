@@ -31,17 +31,19 @@ STEPS=12
 step_no=0
 # How long a freshly started Ollama gets to answer on /api/tags.
 OLLAMA_WAIT_S=60
-# The newest Python series for which every compiled package in uv.lock has a
-# macOS wheel. Left to itself uv takes the first interpreter it finds that meets
-# requires-python, and on a Mac whose only Python is newer than this series
-# `uv sync` falls back to source builds that need a Rust toolchain and fail
-# (#158; when this was written, 3.15 had no wheel for tiktoken, pydantic-core,
-# jiter and others). Step 6 asks uv for an interpreter between the
+# The newest Python series the environment this script builds runs on: every
+# compiled package in uv.lock has a macOS wheel for it, and the web chat, which
+# step 9 always installs, supports it (UI_PYTHON in src/ask_your_library/
+# hints.py; on 3.14 its page stays blank). Left to itself uv takes the first
+# interpreter it finds that meets requires-python, and on a Mac whose only
+# Python is newer than the wheels `uv sync` falls back to source builds that
+# need a Rust toolchain and fail (#158; when this was written, 3.15 had no wheel
+# for tiktoken, pydantic-core, jiter and others). Step 6 asks uv for an interpreter between the
 # requires-python floor and this series, and installs this series when uv has
-# none; step 9 builds the environment on that range. Revisit it when uv.lock
-# gains wheels for a newer series: tests/test_install_script.py reads the lock,
-# and fails with the value to write here once the next series is covered too.
-PYTHON_CEILING=3.14
+# none; step 9 builds the environment on that range. Revisit it when either
+# bound moves: tests/test_install_script.py reads both, and fails with the value
+# to write here once the next series is covered too.
+PYTHON_CEILING=3.13
 
 step() {
     step_no=$((step_no + 1))
@@ -190,7 +192,7 @@ done
 # as printed in bash or zsh: an argument holding anything but letters, digits
 # and _ . / : @ % + , = - is single-quoted, and so is an empty one or one that
 # starts with = or ~, which the shells expand. Unquoted, the range step 9 passes
-# (`--python >=3.11.5,<3.15`) is two redirections. Every other command this
+# (`--python >=3.11.5,<3.14`) is two redirections. Every other command this
 # script runs holds none of these and prints exactly as it did.
 shown_command() {
     local arg out="" LC_ALL=C quote="'\\''"
@@ -1382,7 +1384,7 @@ else
 fi
 
 # --- 6. Python --------------------------------------------------------------
-step "Python: a series pyproject.toml allows and the locked wheels cover, provided by uv"
+step "Python: a series pyproject.toml allows and the locked environment runs on, provided by uv"
 python_req="$(sed -n 's/^requires-python *= *">=\([0-9][0-9.]*\)".*/\1/p' pyproject.toml)"
 python_req="$(first_line "$python_req")"
 if [ -z "$python_req" ]; then
@@ -1404,19 +1406,20 @@ floor_minor="${floor_minor:-0}"
 if [ "$floor_major" -gt "$ceiling_major" ] \
     || { [ "$floor_major" -eq "$ceiling_major" ] && [ "$floor_minor" -gt "$ceiling_minor" ]; }; then
     fail "requires-python >=$python_req is above PYTHON_CEILING=$PYTHON_CEILING in this script, the"
-    fail "newest series the locked wheels were checked for. Raise PYTHON_CEILING, then re-run."
+    fail "newest series the locked environment runs on. Raise PYTHON_CEILING, then re-run."
     exit 1
 fi
 python_range=">=$python_req,<$ceiling_major.$((ceiling_minor + 1))"
-note "the locked wheels cover Python up to $PYTHON_CEILING: the range for uv is $python_range"
+note "the locked environment runs on Python up to $PYTHON_CEILING: the range for uv is $python_range"
 # Exported, UV_PYTHON is the reader's own choice of interpreter and keeps
 # deciding `uv sync` and every `uv run`, as it did before the range existed. So
 # nothing is checked or installed for the range, which nothing would use.
 if [ -n "${UV_PYTHON:-}" ]; then
     note "UV_PYTHON is exported, so uv uses the interpreter it names: this step checks"
     note "and installs nothing, and step 9 passes no range. An interpreter above $PYTHON_CEILING"
-    note "has no wheels for the compiled packages, which are then built from source"
-    note "(a Rust toolchain); unset UV_PYTHON to use the range instead."
+    note "does not run the web chat, and one the locked wheels do not cover builds the"
+    note "compiled packages from source (a Rust toolchain); unset UV_PYTHON to use the"
+    note "range instead."
 elif [ "$dry_run" -eq 1 ]; then
     plan "check: $(shown_command uv python find "$python_range")"
     plan "run 'uv python install $PYTHON_CEILING' when no interpreter answers that"

@@ -20,6 +20,14 @@ from . import paths
 
 REPO_URL = "https://github.com/ievgen-borysenko/ask-your-library"
 
+# The first and the last Python series the web chat runs on. Chainlit declares
+# the last one (`Requires-Python: <3.14.0`), and uv installs it on a newer
+# Python all the same: the server then starts and answers 500 to every file of
+# its own page, which stays blank. `ui.launcher.check_python` refuses by it and
+# the install lines below name it. tests/test_ui.py holds this to the installed
+# Chainlit's metadata; PYTHON_CEILING in scripts/install-mac.sh follows it.
+UI_PYTHON = ((3, 11), (3, 13))
+
 
 def installed_version() -> str:
     """The installed distribution's version, or "unknown" (a source tree
@@ -66,8 +74,18 @@ def ui_extra(version: str) -> str:
 
     A tool install is re-installed with the extra: uv takes a git source with
     an extra in the PEP 508 form `name[extra] @ git+URL@tag`. `version` is
-    the installed one, so the line names the release already installed."""
+    the installed one, so the line names the release already installed. Both
+    forms name the newest Python the web chat runs on: left to itself uv may
+    pick a newer one, and `--python` outranks an exported UV_PYTHON. In a clone
+    that holds for the launch only, not for a `uv sync` before it: the next
+    `uv run` rebuilds the environment on the exported one."""
     if from_clone():
-        return "`uv run --extra ui ayl ui`, or `uv sync --extra ui` once"
+        return f"`uv run --python {newest_ui_python()} --extra ui ayl ui`"
     tag = f"@v{version}" if version and version != "unknown" else ""
-    return f"`uv tool install --force 'ask-your-library[ui] @ git+{REPO_URL}{tag}'`"
+    return (f"`uv tool install --force --python {newest_ui_python()} "
+            f"'ask-your-library[ui] @ git+{REPO_URL}{tag}'`")
+
+
+def newest_ui_python() -> str:
+    """The last series of `UI_PYTHON`, as `--python` takes it."""
+    return "{}.{}".format(*UI_PYTHON[1])

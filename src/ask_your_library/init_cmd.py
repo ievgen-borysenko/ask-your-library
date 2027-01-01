@@ -49,7 +49,7 @@ from . import config, dataflow, home, ollama, preflight
 from .bookkey import book_key
 from .cli import package_version, say
 from .embeddings import OllamaEmbedder, OpenRouterEmbedder
-from .hints import command, config_docs, from_clone, ui_extra
+from .hints import command, config_docs, from_clone, newest_ui_python, ui_extra
 from .i18n import _T, t
 from .index_meta import expected_chunker, read_index_meta, rows_by_book
 from .ingest.doctor import check_ledger
@@ -935,7 +935,8 @@ def next_steps(demo_index: Path | None, llm: str, reader_index: Path) -> None:
         # the width of the lines around it.
         for line in textwrap.wrap(t("cli_local_wait"), width=80):
             say(f"      {line}")
-    say(f"  AYL_ALLOW_DEFAULT_LOGIN=1 {command('--extra ui ayl ui') if from_clone() else 'ayl ui'}")
+    web = command(f"--python {newest_ui_python()} --extra ui ayl ui") if from_clone() else "ayl ui"
+    say(f"  AYL_ALLOW_DEFAULT_LOGIN=1 {web}")
     say("      the web chat on 127.0.0.1, login admin / change-me; set CHAINLIT_USERNAME and")
     say("      CHAINLIT_PASSWORD for a real one and drop the variable")
     if not from_clone() and importlib.util.find_spec("chainlit") is None:
