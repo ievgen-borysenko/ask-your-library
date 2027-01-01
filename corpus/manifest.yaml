@@ -108,7 +108,11 @@ books:
     starter: true
 
   - id: senecas-morals
-    sha256: acd016ee6b7cb232b8050ff88582a229770f14c70fd1fe35468b765e9949065d
+    sha256: 84a0f2ddb294f3f19fa8bdb3db8c8fb2bc2d627e7b4c4def6d6c1467259a1847
+    # re-pinned 2026-12-28: PG regenerated the file. Diffed against the pinned copy
+    # (acd016ee…): an ISBN line and a blank line added to the header, and three wording
+    # changes in the licence footer; both are stripped, so the prepared text and the
+    # chapter split are identical
     # Closest complete Seneca available as plain text ("Letters from a Stoic"
     # is not); still gives the Meditations-vs-Seneca non-fiction comparison.
     title: "Seneca's Morals"
@@ -122,9 +126,13 @@ books:
     starter: true
 
   - id: pride-and-prejudice
-    sha256: 3f6bb9d6f78e0293b56acd4714dd68cb7d6d1d293402031ce9d5a216bcaf9d75
+    sha256: db9ada266958b1876bb95abedc2e9531813daafcb2ff9c6cf1218d1bfe856883
     # re-pinned 2026-09-10: PG regenerated the file — updated-date header line
     # plus two typo fixes in the text ("young-man" -> "young man", "Mr," -> "Mr.")
+    # re-pinned 2026-12-28: PG regenerated the file with the same ISBN line and licence
+    # footer changes as Seneca's Morals, and nothing else; the prepared text and the
+    # chapter split are identical. The 2026-09-10 copy was not kept: undoing those
+    # changes in the new file gives back its checksum (3f6bb9d6…)
     title: "Pride and Prejudice"
     author: "Jane Austen"
     source: gutenberg
@@ -370,7 +378,10 @@ books:
     end_regex: "^ETEXT EDITOR'S BOOKMARKS:$"
 
   - id: kobzar
-    sha256: 9d7ece80b90f5431814cf4467f810f7815541f74aa7166250e9dd0bf28fb7dcc
+    sha256: 71bc305f8991d281f8121a0f7b823d2ce5842366ea43c7343706855d35cd69ff
+    # re-pinned 2026-12-28: PG regenerated the file. Diffed against the pinned copy
+    # (9d7ece80…): the same ISBN line and licence footer changes as Seneca's Morals and
+    # nothing else; the prepared text and the chapter split are identical
     title: "The Kobzar of the Ukraine"
     author: "Taras Shevchenko"
     source: gutenberg
