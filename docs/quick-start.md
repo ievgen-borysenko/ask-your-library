@@ -76,8 +76,8 @@ changes nothing and says so:
    `LLM_BACKEND` or `EMBED_BACKEND`; a `.env` that sets neither does not stop it. It is read
    beneath exported variables and the project's `.env` ([configuration](configuration.md)).
 5. **Libraries** — names your index (`~/AskYourLibrary/index`) and what `ayl add` puts in it. An
-   index or chat history an earlier version kept in the clone is reported with the commands that
-   move it ([upgrading](upgrading.md#the-index-moved-to-ayl_homeindex)); nothing is moved for you,
+   index or chat history an earlier version kept in the clone is reported, and
+   [upgrading](upgrading.md#move-an-index-and-the-chat-history) has the move; nothing is moved for you,
    and no second index is built beside it.
 
 Then it runs `ayl doctor` and prints the next commands, in the form this install types them (bare
@@ -141,9 +141,10 @@ nobody graded the answers, and no hosted run is paired with it; the qualified co
 [Known limits](known-limits.md).
 
 Your index is `~/AskYourLibrary/index` — `$AYL_HOME/index`, outside the clone — and
-`LIBRARY_DB_PATH` puts it anywhere else ([configuration](configuration.md)); an index an earlier
-version built in the clone's `data/lancedb` is read where it is until 0.6.0
-([upgrading](upgrading.md#the-index-moved-to-ayl_homeindex)). Adding books is
+`LIBRARY_DB_PATH` puts it anywhere else outside a git repository
+([configuration](configuration.md)); an index an earlier version built in the clone's
+`data/lancedb` is refused there until it is moved
+([upgrading](upgrading.md#from-05x-to-060)). Adding books is
 [Add your own books](add-your-own-books.md); `ayl doctor` reports whether the index and its book
 ledger agree.
 

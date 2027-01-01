@@ -64,9 +64,10 @@ from ask_your_library.fake_backend import install_fake_backend
 # anything, and the module below is the module that always ran.
 install_fake_backend()
 
-from ask_your_library import nodes                                  # noqa: E402
+from ask_your_library import config, nodes                          # noqa: E402
 from ask_your_library.chat_db import check_and_record                # noqa: E402
 from ask_your_library.graph import build_graph                      # noqa: E402
+from ask_your_library.home import WorkTreeRefusal                   # noqa: E402
 from ask_your_library.i18n import (LANG, get_lang, set_lang, source_word,  # noqa: E402
                                    status_word, t)
 from ask_your_library.preflight import check_api_key, check_environment  # noqa: E402
@@ -150,8 +151,14 @@ SCRATCH_DIR = launcher.scratch_dir()
 # writes it, and two spellings of one rule disagreed the moment one of them
 # learnt to expand a `~`.
 CHAINLIT_DIR = launcher.chainlit_dir()
+# Before the folder, the secret or the database is created: `ayl ui` has judged
+# both places already, `chainlit run` on this file has not (ADR-032).
+try:
+    launcher.refuse_work_tree()
+except WorkTreeRefusal as _refusal:
+    raise SystemExit(str(_refusal)) from None
 if not os.environ.get("AYL_CHAINLIT_DIR") and launcher.legacy_chat_db() is not None:
-    print(launcher.legacy_chat_db_notice(launcher.legacy_chat_db()), file=sys.stderr)
+    print(launcher.old_chat_notice(launcher.legacy_chat_db()), file=sys.stderr)
 CHAT_DB_PATH = CHAINLIT_DIR / "chat.db"
 
 
@@ -876,6 +883,14 @@ def starter_questions(books: list) -> list[tuple[str, str]]:
     return rows
 
 
+def starter_catalogue() -> list:
+    """The books the starters are written from. The endpoint is answered before
+    `on_chat_start`'s preflight, so the index is judged here too: a refused one
+    is never opened, and the screen has no starters."""
+    config.confirm_db_path()
+    return nodes.list_books()
+
+
 @cl.set_starters
 async def chat_starters(user=None, language=None) -> list:
     """The four questions on the empty chat screen.
@@ -896,7 +911,7 @@ async def chat_starters(user=None, language=None) -> list:
     set_lang(starter_language(language))
     try:
         try:
-            books = await asyncio.to_thread(nodes.list_books)
+            books = await asyncio.to_thread(starter_catalogue)
         except Exception as error:
             log.warning("no starters: the catalogue could not be read (%s: %s)",
                         type(error).__name__, error)

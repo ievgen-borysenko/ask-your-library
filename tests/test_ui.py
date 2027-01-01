@@ -403,6 +403,30 @@ def test_missing_key_refuses_to_start_before_anyone_logs_in(monkeypatch, tmp_pat
     sys.modules.pop(UI_MODULE, None)
 
 
+def test_an_old_history_gets_the_fixed_line_when_its_new_place_is_refused(monkeypatch, tmp_path,
+                                                                          capsys):
+    """The web chat's own start: the history at the old default is read where it
+    is, and the notice whose move would be refused gives way to the fixed line."""
+    from ask_your_library import config, home
+    from ask_your_library.ui import launcher
+    old, state = tmp_path / "clone" / ".chainlit", tmp_path / "state"
+    for folder in (old, state, tmp_path / "repo" / ".git"):
+        folder.mkdir(parents=True)
+    (old / "chat.db").write_bytes(b"")
+    (state / "ui").symlink_to(tmp_path / "repo")         # the new default alone is in a repository
+    monkeypatch.setattr(config, "AYL_HOME", str(state))
+    monkeypatch.setattr(launcher, "REPO_ROOT", str(tmp_path / "clone"))
+    monkeypatch.delenv("AYL_CHAINLIT_DIR", raising=False)
+    for name in ("AYL_ALLOW_DEFAULT_LOGIN", "AYL_ALLOW_START_WITHOUT_KEY"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "test-secret")
+    sys.modules.pop(UI_MODULE, None)
+    assert importlib.import_module(UI_MODULE).CHAINLIT_DIR == old
+    sys.modules.pop(UI_MODULE, None)
+    printed = capsys.readouterr().err
+    assert home.OLD_DEFAULT["chat"] in printed and str(tmp_path) not in printed
+
+
 def test_the_fully_local_mode_starts_with_no_key_at_all(tmp_path):
     """The mirror of the test above: LLM_BACKEND=ollama with local embeddings
     needs no OpenRouter account, so the same keyless server must come up —
@@ -1308,3 +1332,43 @@ def test_the_smoke_run_skips_by_default_and_is_an_error_where_ci_requires_it(tmp
     output = required.stdout + required.stderr
     assert "AYL_UI_SMOKE_REQUIRED=1" in output and "chromium is not installed" in output
     assert "skipped" not in required.stdout.splitlines()[-1]
+
+
+# --- the work-tree boundary (ADR-032; the rest is in test_work_tree_boundary.py) ---
+
+@pytest.mark.parametrize("setting", ["AYL_CHAINLIT_DIR", "ASK_SCRATCH_DIR"])
+def test_a_server_started_without_ayl_ui_judges_its_places_first(ui, monkeypatch, tmp_path,
+                                                                setting):
+    """`chainlit run app.py`: refused at import, before the folder, the auth
+    secret or the chat database exists."""
+    from ask_your_library import home
+    place = tmp_path / "repo" / "state"
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    monkeypatch.setenv(setting, str(place))
+    sys.modules.pop(UI_MODULE, None)
+    with pytest.raises(SystemExit, match=f"{setting} puts .* inside a git work tree"):
+        importlib.import_module(UI_MODULE)
+    assert not place.exists()
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    monkeypatch.setattr(home, "_announced", set())
+    module = importlib.import_module(UI_MODULE)
+    assert place in (module.CHAINLIT_DIR, module.SCRATCH_DIR)
+    assert module.CHAT_DB_PATH.is_file()                # what the refusal kept out
+
+
+def test_the_starters_never_open_a_refused_index(ui, monkeypatch, tmp_path):
+    """They are answered before `on_chat_start`'s preflight."""
+    from ask_your_library import config, home, nodes
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    index = tmp_path / "repo" / "index"
+    monkeypatch.setattr(config, "DB_CHOICE", config.DbPathChoice(index, 1, "named"))
+    monkeypatch.setattr(config, "DB_PATH", index)
+    monkeypatch.setattr(config, "_db_confirmed", False)
+    monkeypatch.setattr(home, "_announced", set())
+    opened = []
+    monkeypatch.setattr(nodes, "list_books",
+                        lambda: opened.append(index) or _books("Dracula — Bram Stoker"))
+    monkeypatch.setattr(ui.cl, "Starter", lambda label, message: message)
+    assert asyncio.run(ui.chat_starters(None, "en-US")) == [] == opened
+    monkeypatch.setenv("AYL_ALLOW_WORK_TREE", "1")
+    assert asyncio.run(ui.chat_starters(None, "en-US")) and opened == [index]

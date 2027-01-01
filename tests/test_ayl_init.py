@@ -497,7 +497,7 @@ def test_an_interrupted_run_says_it_resumes(machine, capsys):
 def test_a_home_inside_a_git_work_tree_is_refused_for_the_configuration(machine, capsys):
     (machine.tmp / ".git").mkdir()
     assert init() == preflight.EXIT_NOT_READY
-    assert "inside the git work tree" in capsys.readouterr().err
+    assert "inside a git work tree" in capsys.readouterr().err
     assert not (machine.home / "config.env").exists()
 
 

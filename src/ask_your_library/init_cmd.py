@@ -429,10 +429,10 @@ def demo_state(path: Path, backend: str, wanted: dict[str, str]) -> tuple[str, s
 
 def legacy_indexes() -> list[tuple[Path, str]]:
     """Every index or chat database from before ADR-026 this run can see,
-    with the notice that names the move as commands. Nothing is moved."""
+    with its notice or the fixed line in its place. Nothing is moved."""
     found = []
     if config.DB_CHOICE.clause == 2:
-        found.append((config.DB_CHOICE.path, config.legacy_db_notice(config.DB_CHOICE)))
+        found.append((config.DB_CHOICE.path, config.old_index_notice(config.DB_CHOICE)))
     elif REPO_ROOT:
         # Clause 2 is the working directory's, by design; run from elsewhere,
         # the clone's own old index is not read — and a demo build here would
@@ -440,13 +440,23 @@ def legacy_indexes() -> list[tuple[Path, str]]:
         old = Path(REPO_ROOT) / config.LEGACY_DB_PATH
         if (old / f"{config.TABLES['transcripts']}.lance").is_dir():
             choice = config.DbPathChoice(old, 2, "")
-            found.append((old, f"note: the clone at {REPO_ROOT} holds an index at the old "
-                               f"default, read only by a command run in the clone. "
-                               + config.legacy_db_notice(choice).removeprefix("note: ")))
+            found.append((old, config.old_index_notice(
+                choice, f"note: the clone at {REPO_ROOT} holds an index at the old default, read "
+                        f"only by a command run in the clone. ")))
     chat = launcher.legacy_chat_db()
     if chat is not None:
-        found.append((chat, launcher.legacy_chat_db_notice(chat)))
+        found.append((chat, launcher.old_chat_notice(chat)))
     return found
+
+
+def index_refusal(index: Path, chosen_by: str) -> str | None:
+    """The refusal every command gives an index inside a git work tree
+    (ADR-032), or None. A refused index is not opened here either."""
+    try:
+        home.refuse_in_work_tree(index, "index", chosen_by)
+    except home.WorkTreeRefusal as error:
+        return str(error)
+    return None
 
 
 def ask(question: str) -> bool:
@@ -507,6 +517,16 @@ def demo_cache() -> Path:
     same work-tree refusal as the demo library itself (`demo_path`), which it
     is only ever used with: one check, not a second with other semantics."""
     return home.private_dir("demo", "cache")
+
+
+def demo_cache_refusal() -> str | None:
+    """What refuses the demo build's cache, or None. Its folder can be a link
+    of its own, so a demo index that is let through says nothing of it."""
+    try:
+        demo_cache()
+    except RuntimeError as error:
+        return str(error)
+    return None
 
 
 def build_demo(path: Path, backend: str, full: bool, cache: Path) -> int:
@@ -733,20 +753,23 @@ def _run(args) -> int:
     # --- 5 ---
     step(5, "Libraries")
     reader_index = config.DB_PATH
-    note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
-    if config.DB_CHOICE.clause == 3:
-        try:
-            home.refuse_in_work_tree(reader_index, "index")
-        except RuntimeError as error:
-            # An error state, not a remark: every command that opens this index
-            # refuses it, so the run is not set up — and says so in its status,
-            # the dry run's included, even when a demo library is built.
-            problem(str(error))
-            refused.append("your index's folder is refused")
+    index_refused = index_refusal(reader_index, config.CHOSEN_BY[config.DB_CHOICE.clause])
+    if not index_refused:
+        note(f"your index: {reader_index} — {config.DB_CHOICE.reason}")
+    else:
+        # An error state, not a remark: every command that opens this index
+        # refuses it, so the run is not set up — and says so in its status,
+        # the dry run's included, even when a demo library is built.
+        problem(index_refused)
+        refused.append("your index's folder is refused")
     legacy = legacy_indexes()
     for path, notice in legacy:
+        if index_refused and config.settled(path) == config.settled(reader_index):
+            continue                                    # its refusal is printed above
         note(notice)
-        if path.name == "lancedb" and demo_state(path, embed, {})[0] == "complete":
+        if (path.name == "lancedb" and notice != home.OLD_DEFAULT["index"]
+                and not index_refusal(path, config.CHOSEN_BY[2])
+                and demo_state(path, embed, {})[0] == "complete"):
             # Every book in it came from the manifest: it IS a demo library,
             # and restoring it there keeps the reader's own index empty.
             note(f"it holds only the demo corpus, so `--db "
@@ -780,7 +803,7 @@ def _run(args) -> int:
         demo_blocked = True
     elif legacy and any(path.name == "lancedb" for path, _ in legacy):
         note("demo library: NOT built — an index from an earlier version is there (above). Move "
-             "it with the commands printed rather than build a second one beside it.")
+             "it rather than build a second one beside it.")
         demo_missed = True
     elif not REPO_ROOT or not (Path(REPO_ROOT) / "scripts" / "ingest_demo_corpus.py").is_file():
         # Bare on purpose: this is printed where there is no clone to `uv run` in.
@@ -810,6 +833,9 @@ def _run(args) -> int:
                 problem(f"{target} is not built over: {why}. Move it aside to build "
                         f"{label} there.")
                 demo_missed = True
+            elif (refusal := demo_cache_refusal()) is not None:
+                problem(refusal)
+                demo_missed = True
             elif dry:
                 will_build = True
                 plan(f"build {label} ({len(wanted)} books, {ESTIMATE[which]}) into {target}: "
@@ -834,8 +860,10 @@ def _run(args) -> int:
     # The closing check's index and ledger halves read files only, so they
     # are judged here for the dry run and the real run alike — over the demo
     # library when that is what the closing `ayl doctor` reads, else over the
-    # reader's index; not over a demo library this run has yet to build.
-    reads = demo_index if demo_index is not None else (None if will_build else reader_index)
+    # reader's index; not over a demo library this run has yet to build, nor
+    # over an index step 5 refused.
+    reads = demo_index if demo_index is not None else (
+        None if will_build or index_refused else reader_index)
     known, known_lines = (knowable_closing(reads, reads == reader_index, embed)
                           if reads is not None else (0, []))
     say("")
@@ -863,7 +891,7 @@ def _run(args) -> int:
     say("")
     for line in leftover:
         say(f"Left to you: {line}.")
-    next_steps(demo_index, llm, reader_index)
+    next_steps(demo_index, llm, reader_index, bool(index_refused))
     return 2 if demo_blocked else final_status(refused, known, status, demo_index, llm, embed)
 
 
@@ -911,12 +939,16 @@ def final_status(refused: list[str], known: int, doctor: int | None,
     return doctor
 
 
-def next_steps(demo_index: Path | None, llm: str, reader_index: Path) -> None:
+def next_steps(demo_index: Path | None, llm: str, reader_index: Path, refused: bool) -> None:
     """The commands to type next. The first question is a catalogue one (#137):
     code answers it from the index tables after one planning call, in seconds
     (docs/cost.md), so the first thing a reader runs shows the index answering
     before a research question has them wait minutes on the local model."""
     say("Next steps:")
+    if refused:         # `ayl add`, `ayl ask` and `ayl ui` would each be refused over it
+        say("  resolve the refusal of your index printed in step 5 (it names the setting and the")
+        say(f"  way out), then run `{command('ayl init')}` again")
+        return
     say(f"  {command('ayl add ~/books')}")
     say(f"      index your own .txt / .md / .epub / .pdf books into {reader_index}, then ask")
     say("      a catalogue question first, then a research one:")

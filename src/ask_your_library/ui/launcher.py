@@ -25,6 +25,8 @@ The chat database and the auth secret are `app.py`'s, but WHERE they live is
 decided here (`chainlit_dir`), for the web chat and for `ayl backup` alike: under
 `$AYL_HOME/ui/.chainlit/`, beside the config this module writes (ADR-026), with a
 checkout's older `.chainlit/chat.db` still read where it is until the sunset.
+That folder and the scratchpads' are refused inside a git work tree before the
+server starts (`refuse_work_tree`, ADR-032).
 """
 import hashlib
 import ipaddress
@@ -130,15 +132,10 @@ def app_root() -> Path:
     default moved: that history is read where it is until the sunset, and the
     app root stays here.
 
-    `home.ayl_home()`, deliberately not `home.private_dir()`. That refusal
-    guards what may never leave the machine — a model-written card of a work
-    whose licence withholds an adaptation, the reader's own books, their index
-    — from being written inside a checkout, where one `git add` would commit
-    it. Nothing written here is any of that: a `config.toml` rendered from a
-    template in this package, Chainlit's own `en-US.json`, and a welcome page
-    that is already in the repository. Refusing to START THE WEB CHAT because
-    the reader keeps their books folder under version control would be that
-    rule applied where it has nothing to protect."""
+    Only decided here, not judged: what this module writes into it is a
+    `config.toml` rendered from a template in this package, Chainlit's own
+    `en-US.json` and a welcome page, none of them the reader's text. The chat
+    database beside them is, and `refuse_work_tree` judges it."""
     named = os.environ.get("AYL_CHAINLIT_DIR")
     if named:
         return chainlit_dir().parent
@@ -175,6 +172,12 @@ def legacy_chat_db_notice(old: Path) -> str:
             f"to keep it where it is.")
 
 
+def old_chat_notice(old: Path) -> str:
+    """`legacy_chat_db_notice`, or the fixed line where a place it names is refused."""
+    return home.old_default_notice("chat", legacy_chat_db_notice(old),
+                                   old.parent, old, app_root() / ".chainlit")
+
+
 def chainlit_dir() -> Path:
     """The directory the web chat keeps its chat database and its auth secret
     in, as an ABSOLUTE path: `AYL_CHAINLIT_DIR` when set, else the checkout's
@@ -197,11 +200,28 @@ def chainlit_dir() -> Path:
     The working directory is never a branch here; see `app.py`."""
     named = os.environ.get("AYL_CHAINLIT_DIR")
     if named:
-        return Path(named).expanduser().resolve()
+        return config.settled(named)
     legacy = legacy_chat_db()
     if legacy is not None:
         return legacy.parent
     return app_root() / ".chainlit"
+
+
+def chat_chosen_by() -> str:
+    """What a refusal says chose `chainlit_dir`."""
+    if os.environ.get("AYL_CHAINLIT_DIR"):
+        return "AYL_CHAINLIT_DIR"
+    return "AYL_HOME" if legacy_chat_db() is None else "the old default .chainlit/chat.db"
+
+
+def refuse_work_tree() -> None:
+    """The web chat's data locations, refused inside a git work tree before the
+    server starts (`home.WorkTreeRefusal`, ADR-032): the chat database's folder,
+    the file itself (SQLite follows a link at its name) and the scratchpads.
+    Called by `prepare`, and by `app.py` for a server started without it."""
+    for place in (chainlit_dir(), chainlit_dir() / "chat.db"):
+        home.refuse_in_work_tree(place, "chat", chat_chosen_by())
+    home.refuse_scratch_dir(scratch_dir())
 
 
 def scratch_dir() -> Path:
@@ -324,10 +344,9 @@ def prepare(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> Path:
     is a server running on decisions nobody made in this release, MCP among
     them.
 
-    `write_text`, not `home.write_private`: that writer is the one rule for
-    what may never be shared, and it refuses a path inside a git work tree —
-    which is not this file. What it also buys, an atomic rename, this does not
-    need: a half-written `config.toml` is not valid TOML, and Chainlit refuses
+    `write_text`, not `home.write_private`: that writer is for what may never
+    be shared, which is not this file. What it also buys, an atomic rename,
+    this does not need: a half-written `config.toml` is not valid TOML, and Chainlit refuses
     to start on it rather than serving half a policy. The next start rewrites
     it from the template either way.
 
@@ -338,6 +357,7 @@ def prepare(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> Path:
     decision the code depends on, and Chainlit itself would otherwise seed the
     directory with its own `en-US.json` (the copy step skips a file that
     already exists, which is the whole reason ours has to be there first)."""
+    refuse_work_tree()
     root = app_root()
     (root / ".chainlit" / "translations").mkdir(parents=True, exist_ok=True)
     (root / ".chainlit" / "config.toml").write_text(render_config(host, port), encoding="utf-8")

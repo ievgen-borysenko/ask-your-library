@@ -53,6 +53,7 @@ from ..config import DB_PATH, EMBED_BACKEND, confirm_db_path
 from ..dataflow import failure_text
 from ..embeddings import get_embedder
 from ..hints import command, script
+from ..home import WorkTreeRefusal, refuse_in_work_tree
 from ..index_meta import (META_TABLE, check_index, forget_index_meta, read_index_meta,
                           refuse_version_mismatch, write_index_meta)
 from ..sanitize import LINE_BREAK_RE, strip_control_chars
@@ -1077,7 +1078,7 @@ def run_backup(db_path: Path, dest: Path, chat_db: Path | None) -> int:
     and the run stops on the recovery's own line, as `ayl add` does."""
     try:
         target = backup(db_path, dest, chat_db=chat_db)
-    except (BackupError, IngestBusy, RecoveryError) as error:  # one line, not a traceback
+    except (BackupError, IngestBusy, RecoveryError, WorkTreeRefusal) as error:  # one line
         say(str(error), error=True)
         return 1
     for line in manifest_lines(target, read_manifest(target)):
@@ -1099,7 +1100,7 @@ def run_restore(db_path: Path, source: Path, chat_db: Path | None, force: bool) 
     try:
         for line in restore(source, db_path, chat_db=chat_db, force=force):
             say(line)
-    except (BackupError, IngestBusy) as error:
+    except (BackupError, IngestBusy, WorkTreeRefusal) as error:
         say(str(error), error=True)
         return 1
     say(f"check it with:  {command('ayl doctor')} --db {shlex.quote(str(db_path))}")
@@ -1196,15 +1197,17 @@ def main(argv: list[str] | None = None, prog: str = "ayl-add") -> int:
             error=True)
         return 2
 
-    if args.db is None:
-        # The configured index is about to be used: the old-default notice, or
-        # the refusal of a default inside a git work tree (ADR-026). A --db
-        # was named, and is obeyed as it is.
-        try:
+    # The index is about to be used, by every command that comes through here:
+    # the old-default notice, or the refusal of an index inside a git work tree,
+    # the configured one and a --db alike (ADR-032).
+    try:
+        if args.db is None:
             confirm_db_path()
-        except RuntimeError as error:
-            say(str(error), error=True)
-            return 1
+        else:
+            refuse_in_work_tree(args.db.expanduser(), "index", "--db")
+    except RuntimeError as error:
+        say(str(error), error=True)
+        return 1
     db_default = (args.db.expanduser() if args.db else DB_PATH)
     chat_db = args.chat_db.expanduser() if args.chat_db else None
     if args.doctor:

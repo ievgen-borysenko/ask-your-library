@@ -5,7 +5,8 @@ What is never shared is written there and nowhere inside a repository —
 tested here against a git directory, a linked worktree's `.git` file, a folder
 that does not exist yet and a symlink that points into a checkout — for the
 local cards and, since ADR-026, for the default index, whose refusal names the
-variable that puts it elsewhere.
+variable that puts it elsewhere. Every data location and the override:
+tests/test_work_tree_boundary.py (ADR-032).
 """
 import os
 import subprocess
@@ -81,7 +82,7 @@ def test_a_folder_inside_a_git_work_tree_is_refused(tmp_path, monkeypatch, git_m
         (repo / ".git").write_text("gitdir: /somewhere/else\n", encoding="utf-8")
     monkeypatch.setattr(config, "AYL_HOME", repo / "not" / "yet" / "there")
     assert home.git_work_tree_of(repo / "not" / "yet") == repo.resolve()
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+    with pytest.raises(RuntimeError, match="inside a git work tree"):
         home.private_dir("cards", "tech")
 
 
@@ -98,41 +99,9 @@ def test_the_index_inside_a_git_work_tree_is_refused_naming_its_variable(tmp_pat
     else:
         (repo / ".git").write_text("gitdir: /somewhere/else\n", encoding="utf-8")
     monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
-    with pytest.raises(RuntimeError, match="inside the git work tree") as refused:
+    with pytest.raises(RuntimeError, match="inside a git work tree") as refused:
         home.private_dir("index")
-    assert "Set LIBRARY_DB_PATH to put the index somewhere else, or set AYL_HOME" in str(
-        refused.value)
-
-
-def test_a_folder_that_alone_links_into_a_checkout_is_named_not_ayl_home(tmp_path, monkeypatch):
-    """AYL_HOME outside any repository, and only `$AYL_HOME/index` a symlink
-    into one: the refusal says which path lands in the checkout, and does not
-    claim AYL_HOME does."""
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    (repo / "inside").mkdir()
-    ayl = tmp_path / "ayl"
-    ayl.mkdir()
-    (ayl / "index").symlink_to(repo / "inside")
-    monkeypatch.setattr(config, "AYL_HOME", ayl)
-    with pytest.raises(RuntimeError) as refused:
-        home.private_dir("index")
-    message = str(refused.value)
-    assert message.startswith(f"{ayl.resolve() / 'index'} resolves to "
-                              f"{(repo / 'inside').resolve()}, inside the git work tree "
-                              f"{repo.resolve()}")
-    assert "AYL_HOME resolves to" not in message
-    assert "Set LIBRARY_DB_PATH" in message
-
-
-def test_ayl_home_inside_a_checkout_is_named_as_such(tmp_path, monkeypatch):
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
-    with pytest.raises(RuntimeError) as refused:
-        home.private_dir("index")
-    assert str(refused.value).startswith(f"AYL_HOME resolves to {(repo / 'ayl').resolve()}, "
-                                         f"inside the git work tree {repo.resolve()}")
+    assert "set LIBRARY_DB_PATH (or --db) to an absolute path" in str(refused.value)
 
 
 def test_a_card_refusal_names_no_variable_it_does_not_have(tmp_path, monkeypatch):
@@ -142,7 +111,7 @@ def test_a_card_refusal_names_no_variable_it_does_not_have(tmp_path, monkeypatch
     with pytest.raises(RuntimeError) as refused:
         home.private_dir("cards", "tech")
     assert "LIBRARY_DB_PATH" not in str(refused.value)
-    assert "Set AYL_HOME to a folder outside any repository" in str(refused.value)
+    assert "set AYL_HOME to a folder outside any repository" in str(refused.value)
 
 
 def test_the_index_outside_any_repository_is_accepted(tmp_path, monkeypatch):
@@ -154,7 +123,7 @@ def test_a_real_git_repository_is_refused(tmp_path, monkeypatch):
     repo = tmp_path / "real"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+    with pytest.raises(RuntimeError, match="inside a git work tree"):
         home.private_dir("cards", "tech")
 
 
@@ -167,7 +136,7 @@ def test_a_symlink_into_a_repository_is_refused(tmp_path, monkeypatch):
     link = tmp_path / "outside-looking"
     link.symlink_to(repo / "inside")
     monkeypatch.setattr(config, "AYL_HOME", link)
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+    with pytest.raises(RuntimeError, match="inside a git work tree"):
         home.private_dir("cards")
 
 
@@ -175,7 +144,7 @@ def test_a_symlink_into_a_repository_is_refused(tmp_path, monkeypatch):
 @pytest.mark.parametrize("parts", [("cards", "tech"), ("index",)])
 def test_this_checkout_is_refused(monkeypatch, parts):
     monkeypatch.setattr(config, "AYL_HOME", REPO / "private")
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+    with pytest.raises(RuntimeError, match="inside a git work tree"):
         home.private_dir(*parts)
 
 

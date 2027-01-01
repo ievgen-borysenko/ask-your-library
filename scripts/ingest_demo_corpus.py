@@ -1025,9 +1025,11 @@ def main(argv: list[str] | None = None) -> None:
                          "LIBRARY_DB_PATH)")
     args = ap.parse_args(argv)
     try:
-        # The old-default notice, or the refusal of a default index inside a
-        # git work tree (ADR-026): after parsing, so --help says nothing.
-        confirm_db_path()
+        # The old-default notice, or the refusal of an index inside a git work
+        # tree (ADR-032): after parsing, so --help says nothing, and only for a
+        # stage that opens the index.
+        if args.stage in ("all", "ingest", "cards", "stamp-meta"):
+            confirm_db_path()
     except RuntimeError as error:
         raise SystemExit(str(error)) from None
     if args.chunker and args.stage != "stamp-meta":

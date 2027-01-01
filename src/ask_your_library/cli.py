@@ -33,10 +33,10 @@ from .bookkey import split_read_query, unescape_marker
 from .config import LLM_BACKEND, QUESTION_DEADLINE_S, SUPPORTED_LANGS, TABLES
 from .graph import build_graph
 from .hints import config_docs
-from .home import scratch_dir
+from .home import WorkTreeRefusal, refuse_scratch_dir, scratch_dir
 from .i18n import set_lang, source_word, status_word, t
 from .library import mark_reported
-from .preflight import check_environment, exit_code
+from .preflight import EXIT_NOT_READY, check_environment, exit_code
 from .runner import RunResult, failed_result, history_entry, run_question
 from .sanitize import LINE_BREAK_RE, strip_control_chars
 
@@ -305,6 +305,14 @@ def main(argv: list[str] | None = None, prog: str = "ask-library") -> None:
         if t("pf_no_cards", table=TABLES["cards"]) in notices:
             mark_reported(TABLES["cards"])
 
+    # A scratchpad holds the passages of its question word for word: its folder
+    # is judged once, before the first question, like the index (ADR-032).
+    try:
+        refuse_scratch_dir(SCRATCH_DIR)
+    except WorkTreeRefusal as error:
+        say(t("pf_header"), error=True)
+        say(f"  - {error}", error=True)
+        raise SystemExit(EXIT_NOT_READY) from None
     graph = build_graph()
     # Said before the first run, while nothing has been asked of the model yet
     # (#137): on the local backend the first research answer takes minutes and

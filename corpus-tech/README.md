@@ -152,8 +152,9 @@ checks the licence as well as the manifest value: an ND work is offered only whe
 for a local card, so one mislabelled `shared` is skipped before its text is read. Which folder a
 card goes to is decided in one function, `card_dir()`, which sends every card of an ND work, and
 every `local` card, to `AYL_HOME` — and that folder is refused when it resolves inside a git work
-tree. The rule, the belt-and-braces check, the refusal and the committed ND cards being structure
-cards and nothing else are all tests (`tests/test_tech_shelf.py`, `tests/test_home.py`).
+tree, whatever `AYL_ALLOW_WORK_TREE` says. The rule, the belt-and-braces check, the refusal and the committed ND cards being structure
+cards and nothing else are all tests (`tests/test_tech_shelf.py`, `tests/test_home.py`,
+`tests/test_work_tree_boundary.py`).
 
 ### Local cards and AYL_HOME
 
@@ -162,7 +163,8 @@ defaults to `~/AskYourLibrary`, outside any checkout, and a local card of this s
 `$AYL_HOME/cards/tech/<id>.md`. It is an environment variable, like `LIBRARY_DB_PATH`, and `.env`
 may set it. **It is never a folder inside the repository**: `.gitignore` is not a boundary — a
 `git add -f` walks through it — so the script checks the resolved path instead, and refuses to write
-a local card when `AYL_HOME` is inside any git work tree, this checkout or another, and refuses a
+a local card when `AYL_HOME` is inside any git work tree, this checkout or another
+(`AYL_ALLOW_WORK_TREE=1`, the override for the reader's own text, does not reach it), and refuses a
 card file that is a symlink. The card is written as a fresh file renamed over the name, so a hard
 link planted there is replaced, not written through, and the folder is checked again right before
 the rename. What it detects is a `.git` in the path or above it: a bare-repository

@@ -17,6 +17,9 @@ default. A prefix such as `LIBRARY_DB_PATH=~/ayl-index` on every one of them, th
 included, builds and reads a second index in a folder of its own instead; a plain `ayl ask` does
 not see it. The demo library `ayl init --demo` builds is a separate index beside it,
 so your books and the classics are never mixed unless you point `ayl add` at the demo's folder.
+Keep an index outside any git repository: one inside is refused, because it holds your books' full
+text, unless `AYL_ALLOW_WORK_TREE=1`
+([ADR-032](adr/README.md#adr-032-the-readers-text-is-refused-inside-a-git-work-tree-with-one-override)).
 
 `ayl add`, `ayl doctor`, `ayl backup` and `ayl restore` are one program under four verbs. Each
 verb's own `--help` lists what it takes; `ayl add --help` lists everything the ingest command

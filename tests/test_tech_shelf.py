@@ -370,9 +370,9 @@ def test_local_cards_are_refused_when_ayl_home_is_inside_a_git_work_tree(tmp_pat
         homes.append(REPO / "corpus-tech" / "private")
     for home in homes:
         monkeypatch.setattr(config, "AYL_HOME", home)
-        with pytest.raises(RuntimeError, match="inside the git work tree"):
+        with pytest.raises(RuntimeError, match="inside a git work tree"):
             shelf.local_cards_dir()
-        with pytest.raises(RuntimeError, match="inside the git work tree"):
+        with pytest.raises(RuntimeError, match="inside a git work tree"):
             shelf.card_dir(dict(WORK, cards="local"))
 
 
@@ -1038,7 +1038,7 @@ def test_a_no_derivatives_card_is_not_built_when_ayl_home_is_in_a_repository(car
     if not (REPO / ".git").exists():
         (card_shelf.root / "repo" / ".git").mkdir(parents=True)
         monkeypatch.setattr(config, "AYL_HOME", card_shelf.root / "repo" / "ayl")
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+    with pytest.raises(RuntimeError, match="inside a git work tree"):
         build(card_shelf, entries=(ND_LOCAL,), works_in_manifest=(ND_LOCAL,))
     assert not card_shelf.calls
     assert not (REPO / "corpus-tech" / "private").exists()
@@ -1128,7 +1128,7 @@ def test_a_restamp_refuses_a_bad_ayl_home_before_touching_any_card(card_shelf, m
     (repo / ".git").mkdir(parents=True)
     monkeypatch.setattr(config, "AYL_HOME", repo / "ayl")
     other = dict(ND_LOCAL, id="nd-other")
-    with pytest.raises(RuntimeError, match="inside the git work tree"):
+    with pytest.raises(RuntimeError, match="inside a git work tree"):
         shelf.restamp_cards([WORK, other], {"works": [WORK, other]})
     assert shared_card.read_text(encoding="utf-8") == before
 
